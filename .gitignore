@@ -1,0 +1,10 @@
+node_modules/
+.venv-browser/
+__pycache__/
+bot.log
+auth_info_baileys/
+inbox/
+out/
+data/
+.env
+*.log

@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+"""Browser standby persisten tapi ringan untuk bridge WA (BRAIN=browser).
+
+Satu proses Python daemon menerima job lewat stdin (JSON per baris).
+Browser Firefox headless dibuka sekali saat start, dipakai berurutan,
+lalu OTOMATIS DITUTUP bila idle melewati --idle-timeout detik
+(0 = tidak pernah ditutup). Job berikutnya membuka browser lagi.
+Tujuannya: saat tidak ada perintah, sistem ringan (tidak ada Firefox).
+
+Protocol:
+  in : {"id","file","prompt_file","output","screenshot","timeout","attach"}
+  out: {"ready": true} | {"idle": true} | {"id","status","output_chars"|"error"}
+Log manusiawi ke stderr. Stdin tertutup (bot mati) -> worker berhenti.
+"""
+
+import argparse
+import glob
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.firefox.service import Service
+
+from muse2_worker import (
+    BROWSER_ENGINE,
+    attach_file,
+    make_options,
+    reply_after_prompt,
+    send_prompt,
+    stop_visible,
+    vpn_ensure,
+    wait_box,
+)
+
+try:
+    from selenium.webdriver.chrome.service import Service as ChromeService
+except Exception:
+    ChromeService = None
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def launch_driver(profile):
+    # Bersihkan sisa proses browser yang memegang lock profile dan file
+    # unduhan lama sebelum membuka Chromium baru.
+    cleanup_stale_browser(profile)
+    clear_download_dir()
+    opts = make_options(profile, headless=True)  # layar virtual
+    if BROWSER_ENGINE == "chrome":
+        driver = webdriver.Chrome(service=ChromeService(), options=opts)
+    else:
+        # Pangkas beban memori/disk Firefox sebisa mungkin tanpa mengganggu sesi.
+        for pref, val in [
+            ("browser.cache.disk.enable", False),
+            ("network.prefetch-next", False),
+            ("network.predictor.enabled", False),
+            ("browser.sessionstore.max_tabs_undo", 0),
+        ]:
+            try:
+                opts.set_preference(pref, val)
+            except Exception:
+                pass
+        driver = webdriver.Firefox(service=Service(), options=opts)
+    try:
+        driver.set_page_load_timeout(90)
+        last_exc = None
+        for attempt in range(2):
+            try:
+                driver.get("https://muse.ai")
+                time.sleep(2)
+                wait_box(driver, timeout=60)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    print(
+                        "[browser] halaman muse.ai lambat, coba muat ulang...",
+                        file=sys.stderr,
+                    )
+                    time.sleep(3)
+        if last_exc is not None:
+            raise last_exc
+        # VPN dicek tiap browser dibuka: setelah reboot/cold start, VPN
+        # ekstensi bisa mati; coba nyalakan ulang otomatis.
+        vpn = vpn_ensure(driver)
+        print(f"[browser] status VPN: {vpn}", file=sys.stderr)
+        driver.get("https://muse.ai")
+        time.sleep(1)
+    except Exception:
+        try:
+            driver.quit()
+        except Exception:
+            pass
+        raise
+    return driver
+
+
+def clear_download_dir():
+    """Kosongkan folder unduhan sementara (dedicated untuk bridge ini)."""
+    try:
+        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        for p in DOWNLOAD_DIR.iterdir():
+            try:
+                if p.is_file():
+                    p.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def cleanup_stale_browser(profile):
+    """Matikan sisa browser headless yang masih memakai profile ini.
+
+    Bila daemon sebelumnya di-kill paksa saat browser terbuka, proses Chrome
+    yatim bisa memegang lock profile sehingga pembukaan berikutnya gagal.
+    Hanya proses dengan --headless + --user-data-dir=<profile> yang disentuh.
+    """
+    if BROWSER_ENGINE != "chrome":
+        return
+    target = f"--user-data-dir={profile}"
+    killed = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return
+    for pid in pids:
+        if int(pid) == os.getpid():
+            continue
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            continue
+        args = [a for a in raw.decode("utf-8", "ignore").split("\x00") if a]
+        if (
+            target in args
+            and "--headless" in " ".join(args).lower()
+            and any("chrom" in a.lower() for a in args[:2])
+        ):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+                killed.append(int(pid))
+            except OSError:
+                pass
+    if killed:
+        # Tunggu proses benar-benar keluar sebelum Chromium baru membuka
+        # profile yang sama (lock profile masih dipegang proses lama).
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if not any(Path(f"/proc/{p}").exists() for p in killed):
+                break
+            time.sleep(0.2)
+        for p in killed:
+            if Path(f"/proc/{p}").exists():
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except OSError:
+                    pass
+        for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            try:
+                (Path(profile) / name).unlink()
+            except OSError:
+                pass
+        print(
+            f"[browser] {len(killed)} proses Chromium headless sisa dimatikan",
+            file=sys.stderr,
+        )
+
+
+def clean_stale_mozprofiles(max_age_minutes=60):
+    """Hapus profile sementara Firefox (/tmp/rust_mozprofile*) yang sudah lama.
+
+    geckodriver membuat profile temp per peluncuran; bila proses dihentikan
+    paksa, folder itu tertinggal dan memenuhi tmpfs. Hanya folder yang tidak
+    disentuh selama max_age_minutes jam yang dihapus, agar tidak mengganggu
+    sesi lain yang sedang berjalan.
+    """
+    cutoff = time.time() - max_age_minutes * 60
+    removed = 0
+    for path in glob.glob("/tmp/rust_mozprofile*"):
+        try:
+            if os.path.getmtime(path) < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+                removed += 1
+        except OSError:
+            pass
+    if removed:
+        print(f"[browser] {removed} profile Firefox sementara dibersihkan", file=sys.stderr)
+
+
+def close_driver(driver):
+    """Tutup browser DAN bersihkan proses Firefox headless yang tertinggal."""
+    if driver is None:
+        return
+    try:
+        driver.quit()
+    except Exception:
+        pass
+    # Selenium kadang menyisakan Firefox headless (profile temp /tmp/rust_mozprofile*).
+    if BROWSER_ENGINE != "chrome":
+        try:
+            subprocess.run(
+                ["pkill", "-f", r"firefox.*--headless.*rust_mozprofile"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+        except Exception:
+            pass
+
+
+THREAD_NEW = "https://muse.ai/thread/new"
+DOWNLOAD_DIR = Path(
+    os.environ.get("MUSE_DOWNLOAD_DIR", "/tmp/muse-downloads")
+)
+FILE_EXT_RE = r"\.(pdf|docx?|txt|md|csv|xlsx?|pptx?|json|zip|png|jpe?g|mp4|wav|mp3)\b"
+# Kartu lampiran Muse kadang hanya menampilkan label jenis, tanpa nama ber-ekstensi.
+FILE_LABEL_RE = r"\b(PDF|TXT|DOCX?|XLSX?|PPTX?|MD|CSV|JSON|ZIP|PNG|JPE?G|MP4|WAV|MP3)\b"
+
+
+def mark_old_cards(driver):
+    """Tandai semua kartu/gambar yang sudah ada, agar isi jawaban baru mudah dikenali."""
+    try:
+        driver.execute_script(
+            """
+            document.querySelectorAll('[role="button"], img')
+              .forEach(e => e.setAttribute('data-bridge-old', '1'));
+            // Preview lampiran pengguna bisa muncul/berubah setelah upload;
+            // simpan src lamanya supaya tidak ikut terbaca sebagai gambar jawaban.
+            window.__bridgeOldImgs = new Set(
+              [...document.querySelectorAll('img')].map(e => e.currentSrc || e.src || '')
+            );
+            """
+        )
+    except Exception:
+        pass
+
+
+# Cari bubble prompt TERAKHIR di halaman (job ini) lalu tandai elemen yang
+# berada SESUDAH-nya. Ini mencegah gambar lama yang baru lazy-load setelah
+# prompt dikirim (atau gambar dari job sebelumnya yang terlambat muncul)
+# terbaca sebagai lampiran jawaban baru.
+PROMPT_AFTER_JS = """
+const head = arguments[0] || "";
+let promptEl = null;
+if (head) {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    if ((node.textContent || "").includes(head)) promptEl = node.parentElement;
+  }
+}
+const isAfter = (el) => !promptEl ||
+  Boolean(promptEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+"""
+
+NEW_IMAGES_JS = PROMPT_AFTER_JS + """
+return [...document.querySelectorAll("img")]
+  .filter(e => e.offsetHeight > 0
+    && isAfter(e)
+    && !e.hasAttribute("data-bridge-old")
+    && !(window.__bridgeOldImgs && window.__bridgeOldImgs.has(e.currentSrc || e.src || ""))
+    && (e.naturalWidth || e.width) >= 100
+    && /^(blob:|data:)/.test(e.currentSrc || e.src || ""));
+"""
+
+NEW_CARDS_JS = PROMPT_AFTER_JS + """
+const extRe = new RegExp(arguments[1], "i");
+const labelRe = new RegExp(arguments[2], "i");
+return [...document.querySelectorAll('[role="button"]')]
+  .filter(e => e.offsetHeight > 0
+    && isAfter(e)
+    && !e.hasAttribute('data-bridge-old')
+    && (extRe.test(e.innerText || "") || labelRe.test(e.innerText || "")));
+"""
+
+
+def _prompt_head(prompt_text):
+    return (prompt_text or "").strip()[:60]
+
+
+def count_new_images(driver, prompt_text=""):
+    try:
+        return len(
+            driver.execute_script(NEW_IMAGES_JS, _prompt_head(prompt_text)) or []
+        )
+    except Exception:
+        return 0
+
+
+def count_new_cards(driver, prompt_text=""):
+    try:
+        return len(
+            driver.execute_script(
+                NEW_CARDS_JS,
+                _prompt_head(prompt_text),
+                FILE_EXT_RE,
+                FILE_LABEL_RE,
+            )
+            or []
+        )
+    except Exception:
+        return 0
+
+
+def collect_attachments(driver, job_id, output, reply_text="", prompt_text=""):
+    """Unduh lampiran file dari jawaban Muse (kartu -> '...' -> Download).
+
+    Hanya kartu/gambar SETELAH bubble prompt terakhir yang dianggap lampiran
+    jawaban. File hasil unduhan disalin ke <out job>/attachments/.
+    """
+    import re
+    import shutil
+
+    head = _prompt_head(prompt_text)
+
+    # Hanya kartu BARU (setelah prompt job ini) yang diunduh.
+    cards = driver.execute_script(
+        NEW_CARDS_JS, head, FILE_EXT_RE, FILE_LABEL_RE
+    ) or []
+
+    saved = []
+
+    # Gambar hasil generate Muse tampil di bubble terpisah (blob:/data:),
+    # bukan di dalam kartu file. Ambil gambar BARU setelah prompt job ini.
+    imgs = []
+    try:
+        imgs = driver.execute_async_script(
+            PROMPT_AFTER_JS
+            + """
+            const done = arguments[arguments.length - 1];
+            const els = [...document.querySelectorAll("img")]
+              .filter(e => e.offsetHeight > 0
+                && isAfter(e)
+                && !e.hasAttribute("data-bridge-old")
+                && !(window.__bridgeOldImgs && window.__bridgeOldImgs.has(e.currentSrc || e.src || ""))
+                && (e.naturalWidth || e.width) >= 100
+                && /^(blob:|data:)/.test(e.currentSrc || e.src || ""));
+            const srcs = [...new Set(els.map(img => img.currentSrc || img.src || ""))].slice(0, 6);
+            Promise.all(srcs.map(async (u) => {
+              try {
+                const r = await fetch(u);
+                const b = await r.blob();
+                const data = await new Promise(res => {
+                  const fr = new FileReader();
+                  fr.onload = () => res(fr.result);
+                  fr.onerror = () => res("");
+                  fr.readAsDataURL(b);
+                });
+                return {mime: b.type, data};
+              } catch (e) { return null; }
+            })).then(list => done(list.filter(Boolean)));
+            """,
+            head,
+        ) or []
+    except Exception:
+        imgs = []
+
+    import base64
+
+    for i, img in enumerate(imgs):
+        try:
+            data = img.get("data") or ""
+            if "," not in data:
+                continue
+            raw = base64.b64decode(data.split(",", 1)[1])
+            mime = img.get("mime") or "image/png"
+            ext = mime.split("/")[-1].lower()
+            ext = {"jpeg": "jpg", "pjpeg": "jpg"}.get(ext, ext)
+            if not re.fullmatch(r"[a-z0-9]{2,5}", ext):
+                ext = "png"
+            dest_dir = output.parent / "attachments"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / f"gambar-{i + 1}.{ext}"
+            dest.write_bytes(raw)
+            saved.append(str(dest))
+            print(
+                f"[job {job_id}] gambar diunduh: {dest.name}",
+                file=sys.stderr,
+            )
+        except Exception:
+            continue
+
+    if not cards:
+        return saved
+
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    for card in cards:
+        try:
+            before = set(DOWNLOAD_DIR.glob("*"))
+            card.click()
+            time.sleep(2)
+            more = [
+                b
+                for b in driver.find_elements(By.TAG_NAME, "button")
+                if b.is_displayed()
+                and "more options"
+                in ((b.get_attribute("aria-label") or "").lower())
+            ]
+            if not more:
+                continue
+            more[-1].click()
+            time.sleep(1)
+            item = None
+            for el in driver.find_elements(By.XPATH, "//*[normalize-space(text())='Download']"):
+                try:
+                    if el.is_displayed():
+                        item = el
+                        break
+                except Exception:
+                    continue
+            if item is None:
+                continue
+            item.click()
+            new_file = None
+            for _ in range(60):
+                time.sleep(0.5)
+                fresh = [
+                    f
+                    for f in set(DOWNLOAD_DIR.glob("*")) - before
+                    if not f.name.endswith(".crdownload") and f.is_file()
+                ]
+                if fresh:
+                    new_file = fresh[0]
+                    break
+            if new_file:
+                dest_dir = output.parent / "attachments"
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / new_file.name
+                n = 2
+                while dest.exists():
+                    dest = dest_dir / f"{new_file.stem}-{n}{new_file.suffix}"
+                    n += 1
+                shutil.copy2(new_file, dest)
+                saved.append(str(dest))
+                print(
+                    f"[job {job_id}] lampiran diunduh: {new_file.name}",
+                    file=sys.stderr,
+                )
+                try:
+                    new_file.unlink()
+                except OSError:
+                    pass
+            # Tutup panel preview sebelum kartu berikutnya.
+            for b in driver.find_elements(By.TAG_NAME, "button"):
+                try:
+                    if b.is_displayed() and "close panel" in (
+                        (b.get_attribute("aria-label") or "").lower()
+                    ):
+                        b.click()
+                        break
+                except Exception:
+                    continue
+        except Exception as exc:
+            print(
+                f"[job {job_id}] gagal unduh lampiran: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+            continue
+    return saved
+
+
+def page_error(driver):
+    """True bila aplikasi muse.ai menampilkan halaman error."""
+    try:
+        body = driver.find_element(By.TAG_NAME, "body").text or ""
+    except Exception:
+        return False
+    return "Something went wrong" in body
+
+
+def do_job(driver, job):
+    src = Path(job["file"])
+    prompt_text = Path(job["prompt_file"]).read_text(encoding="utf-8")
+    output = Path(job["output"])
+    timeout = int(job.get("timeout") or 300)
+
+    # Session per grup: coba thread grup dulu; bila thread rusak/error,
+    # ulang sekali di thread baru supaya antrean tidak macet.
+    saved_thread = job.get("thread_url") or ""
+    targets = ([saved_thread] if saved_thread else []) + [THREAD_NEW]
+
+    vpn_retried = False
+
+    def retry_after_vpn_fix():
+        """Sekali per job: nyalakan VPN lalu ulangi target yang sama."""
+        nonlocal vpn_retried
+        if vpn_retried:
+            return False
+        vpn_retried = True
+        status = vpn_ensure(driver)
+        print(
+            f"[job {job.get('id')}] self-heal VPN: {status}",
+            file=sys.stderr,
+        )
+        return status == "connected"
+
+    last_error = "tidak ada target"
+    while targets:
+        target = targets.pop(0)
+        driver.get(target)
+        time.sleep(2)  # biarkan SPA selesai merutekan ke thread tujuan
+        try:
+            wait_box(driver, timeout=30)
+        except Exception:
+            last_error = "kotak pesan tidak muncul"
+            continue
+        if page_error(driver):
+            last_error = "halaman muse.ai menampilkan error"
+            print(
+                f"[job {job.get('id')}] thread error, mencoba thread baru",
+                file=sys.stderr,
+            )
+            if retry_after_vpn_fix():
+                targets.insert(0, target)
+            continue
+
+        if job.get("attach") is False:
+            attach_status = "skipped"
+        else:
+            attach_status = attach_file(driver, src)
+        print(f"[job {job.get('id')}] attach={attach_status}", file=sys.stderr)
+
+        mark_old_cards(driver)
+        try:
+            sent_via = send_prompt(driver, prompt_text)
+            print(f"[job {job.get('id')}] sent_via={sent_via}", file=sys.stderr)
+        except Exception as exc:
+            last_error = f"gagal mengirim prompt: {type(exc).__name__}"
+            print(
+                f"[job {job.get('id')}] {last_error}, mencoba thread baru",
+                file=sys.stderr,
+            )
+            if retry_after_vpn_fix():
+                targets.insert(0, target)
+            continue
+
+        deadline = time.time() + max(30, timeout)
+        stable = 0
+        prev = ""
+        last = ""
+        crashed = False
+        prev_cards = -1
+        card_stable = 0
+        while time.time() < deadline:
+            time.sleep(1)
+            if page_error(driver):
+                crashed = True
+                last_error = "halaman muse.ai error saat menunggu jawaban"
+                break
+            last = reply_after_prompt(driver, prompt_text)
+            if last and last == prev:
+                stable += 1
+                # Selesai bila tombol Stop hilang, atau teks stabil 3x polling
+                # (tombol Stop lain di UI bisa saja selalu ada).
+                if not stop_visible(driver) or stable >= 3:
+                    break
+            else:
+                stable = 0
+            prev = last
+
+            # Jawaban bisa BERUPA LAMPIRAN SAJA tanpa teks: anggap selesai
+            # bila jumlah kartu baru stabil dan tidak ada indikator berjalan.
+            if not last:
+                n_cards = count_new_cards(driver, prompt_text)
+                n_imgs = count_new_images(driver, prompt_text)
+                n_new = n_cards + n_imgs
+                if n_new > 0 and n_new == prev_cards:
+                    card_stable += 1
+                    if card_stable >= 2 and not stop_visible(driver):
+                        last = "Gambar terlampir." if n_cards == 0 else "File terlampir."
+                        break
+                else:
+                    card_stable = 0
+                prev_cards = n_new
+
+        if not crashed and not last:
+            last_error = "timeout menunggu jawaban"
+
+        # Muse kadang menulis teks ("ini filenya") lebih dulu, kartu file /
+        # gambar menyusul beberapa detik kemudian. Beri kesempatan singkat
+        # bila jawabannya menyebut file/gambar, agar lampirannya tidak terlewat.
+        if last and re.search(
+            r"\b(file|filenya|berkas|lampir|lampiran|pdf|docx?|xlsx?|pptx?|txt|md|"
+            r"gambar|gambarnya|foto|image|png|jpe?g|webp|gif|ilustrasi|kartun)\b",
+            last,
+            re.I,
+        ):
+            # Kartu lampiran / gambar bisa muncul puluhan detik setelah teksnya.
+            grace = time.time() + 45
+            while time.time() < grace:
+                if count_new_cards(driver, prompt_text) or count_new_images(
+                    driver, prompt_text
+                ):
+                    break
+                time.sleep(1)
+
+        if last:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(last + "\n", encoding="utf-8")
+            # File asli yang dilampirkan Muse (PDF/DOCX/TXT/...) diunduh
+            # ke <out job>/attachments/ agar bisa dikirim ke grup WA.
+            collect_attachments(
+                driver, job.get("id"), output, last, prompt_text=prompt_text
+            )
+            current = driver.current_url.split("?")[0].split("#")[0]
+            thread_url = (
+                current
+                if "/thread/" in current and not current.endswith("/thread/new")
+                else ""
+            )
+            return {
+                "id": job.get("id"),
+                "status": "OK",
+                "output_chars": len(last),
+                "thread_url": thread_url,
+            }
+        if crashed:
+            # Halaman error: kemungkinan VPN putus. Nyalakan lalu ulangi.
+            if retry_after_vpn_fix():
+                targets.insert(0, target)
+            continue
+
+    return {"id": job.get("id"), "status": "ERROR", "error": last_error}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--idle-timeout", type=int, default=180)
+    args = ap.parse_args()
+    profile = Path(args.profile).expanduser()
+    idle_timeout = max(0, args.idle_timeout)
+
+    if not profile.exists():
+        emit({"ready": False, "error": f"profile tidak ditemukan: {profile}"})
+        return 2
+
+    clean_stale_mozprofiles()
+    try:
+        driver = launch_driver(profile)
+    except Exception as exc:
+        emit({"ready": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+        return 2
+
+    holder = {"driver": driver}
+
+    def _term(signum, frame):
+        close_driver(holder.get("driver"))
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _term)
+    signal.signal(signal.SIGINT, _term)
+
+    emit({"ready": True})
+    print("[browser] standby siap, menunggu job...", file=sys.stderr)
+
+    q = queue.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            q.put(line)
+        q.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+
+    last_activity = time.time()
+    try:
+        while True:
+            if (
+                driver is not None
+                and idle_timeout > 0
+                and time.time() - last_activity > idle_timeout
+                and q.empty()
+            ):
+                close_driver(driver)
+                driver = None
+                holder["driver"] = None
+                print("[browser] idle: browser ditutup (hemat memori)", file=sys.stderr)
+                emit({"idle": True})
+
+            try:
+                item = q.get(timeout=1)
+            except queue.Empty:
+                continue
+            if item is None:
+                break
+
+            line = item.strip()
+            if not line:
+                continue
+            try:
+                job = json.loads(line)
+            except Exception as exc:
+                print(f"[browser] baris job tidak valid: {exc}", file=sys.stderr)
+                continue
+
+            job_id = job.get("id")
+            result = None
+            try:
+                if driver is None:
+                    driver = launch_driver(profile)
+                    holder["driver"] = driver
+                    print("[browser] browser dibuka ulang untuk job", file=sys.stderr)
+                result = do_job(driver, job)
+            except Exception as exc:
+                result = {
+                    "id": job_id,
+                    "status": "ERROR",
+                    "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                }
+            finally:
+                shot = job.get("screenshot")
+                # Screenshot hanya untuk job gagal: menghemat waktu job sukses.
+                if shot and driver is not None and (
+                    not result or result.get("status") != "OK"
+                ):
+                    try:
+                        p = Path(shot).expanduser()
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        driver.save_screenshot(str(p))
+                    except Exception:
+                        pass
+            emit(result)
+            last_activity = time.time()
+    finally:
+        close_driver(holder.get("driver"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
