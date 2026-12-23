@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { config } = require('./config');
+const { stripLeadingProcessNarration } = require('./util');
 
 function rel(p) {
   return path.relative(config.root, p);
@@ -122,6 +123,20 @@ function buildPrompt({ jobId, intent, sourceFileAbs, outputAbs, userText, source
 
   if (intent === 'humanize' || skillName === 'humanisasi-file') {
     lines.push(`- Gaya: ${config.humanizeStyle}`);
+  }
+  if (
+    intent !== 'chat' &&
+    intent !== 'humanize' &&
+    skillName !== 'humanisasi-file'
+  ) {
+    lines.push(
+      '- Jangan membuka hasil dengan kalimat proses seperti "Saya akan membaca file..." atau "Saya akan meringkas..."; mulai langsung dengan hasil akhir.',
+    );
+  }
+  if (intent === 'summarize' || skillName === 'ringkas-file') {
+    lines.push(
+      '- Mulai file output langsung dengan "**Ringkasan singkat**" tanpa kalimat pembuka atau penutup proses.',
+    );
   }
   if (retryStrict) {
     lines.push(
@@ -485,6 +500,19 @@ async function runJob({
     throw new Error(
       `worker Muse selesai tetapi tidak menulis file output yang diminta (${outputName})`,
     );
+  }
+  // Ringkasan kadang diawali narasi proses ("Saya akan membaca file...").
+  // Bersihkan agar yang dikirim langsung isi ringkasannya; jangan terapkan
+  // pada humanisasi karena baris awal adalah teks pengguna yang harus utuh.
+  if (
+    effectiveSkill !== 'humanisasi-file' &&
+    (intent === 'summarize' || effectiveSkill === 'ringkas-file')
+  ) {
+    const raw = fs.readFileSync(outputAbs, 'utf8');
+    const cleaned = stripLeadingProcessNarration(raw);
+    if (cleaned && cleaned !== raw.trim()) {
+      fs.writeFileSync(outputAbs, cleaned + '\n', 'utf8');
+    }
   }
   return outputAbs;
 }

@@ -265,11 +265,57 @@ function looksLikeStatusReply(text) {
   if (/^\s*(?:[-*•]|\d+[.)])\s/m.test(t) || /\*\*|^#/m.test(t)) return false;
   const sentenceEnds = (t.match(/[.!?](?:\s|$)/g) || []).length;
   if (sentenceEnds > 2) return false;
+  // "Hasil ..." bisa berupa hasil nyata ("Hasil: ...", "Hasil ringkasan: ...").
+  // Anggap status hanya bila langsung diikuti kata status/penyelesaian.
+  if (/^hasil(?:nya)?\b/i.test(t)) {
+    return (
+      /^hasil(?:nya)?\s*(?:[:=–—-]\s*)?(?:sudah|telah|ada|tersedia|tersimpan|siap|selesai|terlampir|jadi)\b/i.test(
+        t,
+      ) || /^hasil(?:nya)?\s*[:=–—-]\s*$/i.test(t)
+    );
+  }
   const startRe =
-    /^(ini|berikut|sudah|telah|done|here(?:'s| is)?|the file|file(?:nya)?|hasil(?:nya)?|saya (?:sudah|telah))\b/i;
+    /^(ini|berikut|sudah|telah|done|here(?:'s| is)?|the file|file(?:nya)?|saya (?:sudah|telah))\b/i;
   const bodyRe =
     /\b(sudah|telah)\s+(?:dibuat|diperbarui|diubah|dirapikan|diproses|dikirim|disimpan|selesai|jadi)\b|\bterlampir\b/i;
   return startRe.test(t) || bodyRe.test(t);
+}
+
+/**
+ * Buang kalimat proses Muse di awal hasil ringkasan, mis.
+ * "Saya akan membaca file terlampir untuk membuat ringkasannya."
+ * yang kadang ikut tertulis sebelum ringkasan sebenarnya.
+ * Hanya membuang satu baris pembuka yang diikuti baris kosong + isi.
+ */
+function stripLeadingProcessNarration(text) {
+  const clean = String(text || '').trim();
+  const m = clean.match(/^([^\n]{1,240})\n\s*\n([\s\S]+)$/);
+  if (!m) return clean;
+  const first = m[1].trim();
+  const rest = m[2].trim();
+  if (!rest) return clean;
+  if (/^[#*\-•\d>]/.test(first)) return clean;
+  if (!/[.!?:]$/.test(first)) return clean;
+  if (
+    !/\b(?:file|berkas|dokumen|pdf|gambar|lampiran|isi|teks|materi)\b/i.test(first)
+  ) {
+    return clean;
+  }
+  const actionRe =
+    /\b(?:baca|membaca|periksa|memeriksa|buka|membuka|tinjau|meninjau|analisis|menganalisis|ringkas|meringkas|ringkasan|susun|menyusun|siapkan|menyiapkan|kerjakan|mengerjakan|proses|memproses|rapikan|merapikan|humanis|humanisasi|menghumanisasi)\b/i;
+  if (!actionRe.test(first)) return clean;
+  // Pemain proses eksplisit: "Saya akan membaca file...", "Mari saya ringkas..."
+  const actorRe = /\b(?:saya|aku|mari|izinkan\s+saya|akan\s+saya)\b/i;
+  // Pembuka ringkas tanpa subjek: "Meringkas file terlampir untukmu."
+  const gerundRe =
+    /^(?:membaca|meringkas|menyusun|menyiapkan|memeriksa|meninjau|menganalisis|membuka|mengerjakan|memproses|merapikan|menghumanisasi)\b/i;
+  // Penunjuk ringkasan: "Berikut ringkasan file terlampir:"
+  const pointerRe = /^(?:berikut|ini|baik|siap|tentu|oke|ok)\b/i;
+  const actor = actorRe.test(first);
+  const shortOpener = first.length <= 160;
+  if (!actor && !shortOpener) return clean;
+  if (!actor && !gerundRe.test(first) && !pointerRe.test(first)) return clean;
+  return rest;
 }
 
 const KNOWN_COMMANDS = new Set([
@@ -309,6 +355,7 @@ module.exports = {
   messageTimestampSeconds,
   isStaleMessage,
   looksLikeStatusReply,
+  stripLeadingProcessNarration,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,

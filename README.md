@@ -178,12 +178,17 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   - Perintah lewat quote juga wajib mention, misalnya
     `@lekto ubah jadi tabel` sambil me-quote file — sumbernya isi
     yang di-quote, bukan file lain di grup.
-- Ringkasan dibalas sebagai teks di grup.
+- Ringkasan dibalas sebagai teks di grup. Kalimat proses Muse di awal
+  ringkasan (mis. "Saya akan membaca file...", "Saya baca file...",
+  "Meringkas file terlampir...") dibuang otomatis; yang dikirim langsung
+  isi ringkasannya.
 - Humanisasi file panjang dikirim balik sebagai `hasil-humanisasi.txt`
   (berlaku juga untuk `/skill humanisasi-file`).
 - Satu job diproses satu per satu (antrean), timeout default 10 menit.
 - Balasan Muse yang hanya berupa kalimat status ("Ini filenya", "Sudah dibuat")
   diulang sekali otomatis; kalau tetap begitu, job dinyatakan gagal.
+  Hasil nyata yang diawali "Hasil:" atau "Hasil ringkasan:" tidak dianggap
+  status.
 - Jenis file: PDF, DOCX, XLSX, PPTX, TXT, MD, JPG/PNG/WEBP,
   maksimum 20 MB (diatur `MAX_FILE_MB`). PDF hasil scan/gambar
   dibaca semampu Muse (OCR/vision); halaman yang tak terbaca

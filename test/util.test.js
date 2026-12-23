@@ -12,6 +12,7 @@ const {
   messageTimestampSeconds,
   isStaleMessage,
   looksLikeStatusReply,
+  stripLeadingProcessNarration,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -209,5 +210,84 @@ test('looksLikeStatusReply membedakan konfirmasi dari hasil nyata', () => {
   assert.equal(
     looksLikeStatusReply('**Ringkasan singkat**\nDokumen membahas arsitektur.'),
     false,
+  );
+  // Hasil nyata yang kebetulan diawali kata "Hasil" bukan status.
+  assert.equal(
+    looksLikeStatusReply('Hasil: dokumen ini membahas arsitektur layanan.'),
+    false,
+  );
+  assert.equal(
+    looksLikeStatusReply('Hasil ringkasan: dokumen membahas arsitektur.'),
+    false,
+  );
+  // Konfirmasi yang benar-benar status tetap terdeteksi.
+  assert.equal(looksLikeStatusReply('Hasilnya sudah saya buat.'), true);
+  assert.equal(looksLikeStatusReply('Hasilnya ada di lampiran.'), true);
+  assert.equal(looksLikeStatusReply('Hasil:'), true);
+});
+
+test('stripLeadingProcessNarration membuang narasi proses di awal ringkasan', () => {
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Saya akan membaca file terlampir untuk membuat ringkasannya.\n\nRingkasan singkat\nIsi dokumen.',
+    ),
+    'Ringkasan singkat\nIsi dokumen.',
+  );
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Saya akan membaca file PDF yang terlampir untuk diringkas.\n\n**Ringkasan singkat**\nIsi.',
+    ),
+    '**Ringkasan singkat**\nIsi.',
+  );
+  // Varian nyata dari Muse: "Saya baca file terlampir untuk diringkas..."
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Saya baca file terlampir untuk diringkas sesuai format skill.\n\nRingkasan singkat\nIsi.',
+    ),
+    'Ringkasan singkat\nIsi.',
+  );
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Saya sudah membaca file PDF ini untuk diringkas.\n\n**Ringkasan**\nIsi.',
+    ),
+    '**Ringkasan**\nIsi.',
+  );
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Meringkas file terlampir untukmu.\n\nRingkasan singkat\nIsi.',
+    ),
+    'Ringkasan singkat\nIsi.',
+  );
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Berikut ringkasan file terlampir:\n\n**Ringkasan singkat**\nIsi.',
+    ),
+    '**Ringkasan singkat**\nIsi.',
+  );
+  // Paragraf pembuka yang benar-benar isi tidak dibuang.
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Dokumen ini meringkas laporan keuangan tahunan.\n\nPendapatan naik 12%.',
+    ),
+    'Dokumen ini meringkas laporan keuangan tahunan.\n\nPendapatan naik 12%.',
+  );
+  // Teks pengguna/hasil biasa tidak berubah.
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Teknologi informasi kini berkembang cepat.\n\nParagraf kedua.',
+    ),
+    'Teknologi informasi kini berkembang cepat.\n\nParagraf kedua.',
+  );
+  // Tanpa baris kosong pemisah, jangan dihapus.
+  assert.equal(
+    stripLeadingProcessNarration(
+      'Saya akan membaca file ini.\nIni baris berikutnya.',
+    ),
+    'Saya akan membaca file ini.\nIni baris berikutnya.',
+  );
+  // Heading markdown tidak dianggap narasi proses.
+  assert.equal(
+    stripLeadingProcessNarration('# Saya akan membaca file\n\nIsi.'),
+    '# Saya akan membaca file\n\nIsi.',
   );
 });

@@ -44,6 +44,14 @@ test('buildPrompt menaruh job id unik di awal prompt', () => {
     if (config.brain === 'browser') {
       assert.ok(taskText.includes('=== SKILL (ikuti sepenuhnya) ==='));
       assert.ok(taskText.includes('# Ringkas File'));
+      assert.ok(
+        taskText.includes(
+          'Jangan membuka hasil dengan kalimat proses seperti "Saya akan membaca file..."',
+        ),
+      );
+      assert.ok(
+        taskText.includes('Mulai file output langsung dengan "**Ringkasan singkat**"'),
+      );
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
