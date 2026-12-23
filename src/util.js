@@ -343,6 +343,14 @@ function parseCommand(text, botName = 'lekto') {
   };
 }
 
+/** Awal jam UTC berikutnya (menit :00) dalam epoch ms; selalu setelah nowMs. */
+function nextHourBoundaryMs(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  d.setUTCMinutes(0, 0, 0);
+  d.setUTCHours(d.getUTCHours() + 1);
+  return d.getTime();
+}
+
 module.exports = {
   digitsOnly,
   normalizeNumber,
@@ -356,6 +364,7 @@ module.exports = {
   isStaleMessage,
   looksLikeStatusReply,
   stripLeadingProcessNarration,
+  nextHourBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,

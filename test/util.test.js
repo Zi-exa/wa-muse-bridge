@@ -13,6 +13,7 @@ const {
   isStaleMessage,
   looksLikeStatusReply,
   stripLeadingProcessNarration,
+  nextHourBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -289,5 +290,20 @@ test('stripLeadingProcessNarration membuang narasi proses di awal ringkasan', ()
   assert.equal(
     stripLeadingProcessNarration('# Saya akan membaca file\n\nIsi.'),
     '# Saya akan membaca file\n\nIsi.',
+  );
+});
+
+test('nextHourBoundaryMs mengembalikan awal jam UTC berikutnya', () => {
+  assert.equal(
+    nextHourBoundaryMs(Date.parse('2026-12-23T22:34:30Z')),
+    Date.parse('2026-12-23T23:00:00Z'),
+  );
+  assert.equal(
+    nextHourBoundaryMs(Date.parse('2026-12-23T23:00:00Z')),
+    Date.parse('2026-12-24T00:00:00Z'),
+  );
+  assert.equal(
+    nextHourBoundaryMs(Date.parse('2026-12-31T23:59:59Z')),
+    Date.parse('2027-01-01T00:00:00Z'),
   );
 });

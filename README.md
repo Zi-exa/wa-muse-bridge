@@ -374,6 +374,14 @@ dimulai ulang dari 120 menit, dan cooldown max-run tidak tercapai. Batas
 start free plan (50/jam, 100/hari) hanya menghitung mesin baru (create,
 fork, CI); start/resume mesin yang sudah ada tidak dihitung.
 
+Kalau ada job yang sedang berjalan saat jadwal pause tiap jam, bot
+mengirim pesan otomatis ke grup job tersebut ±30 detik sebelum menit `:00`
+(atau langsung saat job dimulai bila sisa waktu ke jadwal ≤60 detik):
+"⏳ Masih ada tugas yang sedang dikerjakan. Koneksi WhatsApp akan putus
+sebentar (beberapa detik) lalu tersambung lagi otomatis; hasil tugas tetap
+dikirim setelah selesai." Grup yang sedang `/diam` tidak dikirimi pesan.
+Satu job mendapat paling banyak satu pesan per jadwal pause.
+
 Ini memanfaatkan perilaku reset yang memang didokumentasikan, bukan
 jaminan resmi 24/7: instabox bisa mengubah aturan paket gratis atau
 memberi lock keamanan; watchdog hanya retry tiap 10 menit dan tetap

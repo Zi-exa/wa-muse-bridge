@@ -44,6 +44,7 @@ const {
   messageTimestampSeconds,
   isStaleMessage,
   looksLikeStatusReply,
+  nextHourBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -130,6 +131,48 @@ async function sendWA(
     }
   }
   throw lastErr;
+}
+
+// Pemberitahuan otomatis ke grup bila job sedang berjalan saat jadwal
+// suspend/resume per jam (cron instabox-cycle-suspend di menit :00 UTC).
+const PAUSE_NOTICE_LEAD_MS = 30 * 1000;
+const PAUSE_NOTICE_SOON_MS = 60 * 1000;
+const PAUSE_NOTICE_TEXT =
+  '⏳ Masih ada tugas yang sedang dikerjakan. Koneksi WhatsApp akan putus sebentar (beberapa detik) lalu tersambung lagi otomatis; hasil tugas tetap dikirim setelah selesai.';
+let activeJob = null;
+let pauseNoticeTimer = null;
+
+async function notifyPauseIfActive(job, boundaryMs) {
+  if (!job || job !== activeJob) return false;
+  if (job.lastPauseNoticeKey === boundaryMs) return false;
+  if (!job.groupJid || isMuted(job.groupJid)) return false;
+  job.lastPauseNoticeKey = boundaryMs;
+  log(`[job ${job.jobId}] kirim pesan otomatis: koneksi WA pause sebentar`);
+  try {
+    await sendWA(job.groupJid, { text: PAUSE_NOTICE_TEXT }, { quoted: job.msg });
+    return true;
+  } catch (err) {
+    log(`[job ${job.jobId}] gagal kirim pesan pause: ${err?.message || err}`);
+    return false;
+  }
+}
+
+function maybeNotifyPauseSoon(job) {
+  const boundaryMs = nextHourBoundaryMs();
+  if (boundaryMs - Date.now() <= PAUSE_NOTICE_SOON_MS) {
+    void notifyPauseIfActive(job, boundaryMs);
+  }
+}
+
+function schedulePauseNotice(boundaryMs = nextHourBoundaryMs()) {
+  const targetMs = boundaryMs - PAUSE_NOTICE_LEAD_MS;
+  const delayMs = Math.max(0, targetMs - Date.now());
+  pauseNoticeTimer = setTimeout(() => {
+    pauseNoticeTimer = null;
+    if (activeJob) void notifyPauseIfActive(activeJob, boundaryMs);
+    schedulePauseNotice(boundaryMs + 60 * 60 * 1000);
+  }, delayMs);
+  if (pauseNoticeTimer.unref) pauseNoticeTimer.unref();
 }
 
 function escapeRegExp(s) {
@@ -912,6 +955,15 @@ async function handleJob(s, msg, intent, text, opts = {}) {
     Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
   const jobDir = path.join(config.inboxDir, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
+  const jobState = {
+    jobId,
+    groupJid,
+    msg,
+    startedAt: Date.now(),
+    lastPauseNoticeKey: null,
+  };
+  activeJob = jobState;
+  maybeNotifyPauseSoon(jobState);
 
   await sendReaction(s, msg, '⏳');
 
@@ -1147,6 +1199,8 @@ async function handleJob(s, msg, intent, text, opts = {}) {
       },
       { quoted: msg },
     ).catch(() => {});
+  } finally {
+    if (activeJob === jobState) activeJob = null;
   }
 }
 
@@ -1605,6 +1659,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
 
 pruneOldJobs();
 setInterval(pruneOldJobs, 6 * 60 * 60 * 1000).unref();
+schedulePauseNotice();
 
 if (config.groupScanSeconds > 0) {
   // Pemindaian ringan: satu query metadata grup per interval, hanya untuk
