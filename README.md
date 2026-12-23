@@ -345,24 +345,39 @@ instabox keys create --name supabase-keepalive \
 Di paket gratis, batas `maxRunMinutes` dihitung per run dan **reset
 setiap kali pause/resume** (dokumentasi instabox: "Both timers restart
 after a pause and resume"; hitungan cooldown juga mulai dari awal bila
-run berakhir tanpa cooldown). Karena itu ada dua cron tambahan:
+run berakhir tanpa cooldown). Karena itu ada tiga cron tambahan:
 
-- `instabox-cycle-suspend` (jobid 15): `0 */2 * * *` — panggil
-  `POST /v1/machines/<id>/suspend` tiap 2 jam.
-- `instabox-cycle-resume` (jobid 16): `1,2 */2 * * *` — panggil
-  `POST /v1/machines/<id>/resume` 1 menit kemudian, dengan cadangan
-  di menit ke-2.
+- `instabox-cycle-suspend` (jobid 15): `0 * * * *` — panggil
+  `POST /v1/machines/<id>/suspend` tiap jam.
+- `instabox-cycle-resume` (jobid 16): `1,2 * * * *` — panggil
+  `POST /v1/machines/<id>/resume` 1 menit kemudian (setelah suspend
+  selesai), dengan cadangan di menit ke-2.
+- `instabox-watchdog-start` (jobid 17): `*/10 * * * *` — panggil
+  `POST /v1/machines/<id>/start` dan `/resume`. Saat mesin running
+  keduanya no-op (`202`, operasi `succeeded`); saat mesin terlanjur
+  `stopped` (butuh `start`) atau `paused` (butuh `resume`) watchdog
+  menghidupkannya kembali maksimal 10 menit setelah cooldown selesai.
+  Service `wa-muse-bridge` yang `enabled` otomatis jalan lagi setelah boot.
 
-Efeknya: kira-kira tiap 2 jam bot berhenti ±1 menit (WA reconnect
-otomatis ±6 detik setelah resume), run dimulai ulang dari 120 menit,
-dan cooldown max-run tidak pernah tercapai. Sudah dites manual:
-`suspend` ±8 detik, `resume` ±6 detik, `maxRunMinutes` kembali 120,
-`runStartedAt` ter-reset, dan service `wa-muse-bridge` tetap aktif.
+Siklus 2 jam yang lama (`0 */2` dan `1,2 */2`) pernah gagal 23 Des 2026:
+resume menit ke-1 hanya menyisakan selisih beberapa detik sebelum batas
+max-run 120 menit berikutnya, sehingga suatu siklus berakhir dengan mesin
+`stopped` (bukan `paused`). Cron `resume` lalu terus ditolak `409
+machine_not_running` ("only a suspended machine can be resumed; use
+start") dan bot mati sampai di-`instabox start` manual. Siklus per jam
+memberi jarak ±61 menit sebelum max-run; watchdog menangani kasus mesin
+terlanjur berhenti.
+
+Efeknya: kira-kira tiap jam mesin di-suspend ±1 menit (proses dibekukan
+sebentar), koneksi WA putus ±6–20 detik lalu reconnect otomatis, run
+dimulai ulang dari 120 menit, dan cooldown max-run tidak tercapai. Batas
+start free plan (50/jam, 100/hari) hanya menghitung mesin baru (create,
+fork, CI); start/resume mesin yang sudah ada tidak dihitung.
 
 Ini memanfaatkan perilaku reset yang memang didokumentasikan, bukan
 jaminan resmi 24/7: instabox bisa mengubah aturan paket gratis atau
-memberi lock keamanan, dan tiap resume dihitung sebagai start (batas
-free: 50/jam, 100/hari — siklus ini hanya ±12–24/hari).
+memberi lock keamanan; watchdog hanya retry tiap 10 menit dan tetap
+bergantung pada cron Supabase yang aktif.
 
 Alternatif 24/7 tanpa jeda sama sekali: pindah ke host always-free
 seperti Oracle Cloud Always Free (ARM 4 OCPU/24 GB) atau Google Cloud
