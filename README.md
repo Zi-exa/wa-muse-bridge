@@ -345,19 +345,30 @@ instabox keys create --name supabase-keepalive \
 Di paket gratis, batas `maxRunMinutes` dihitung per run dan **reset
 setiap kali pause/resume** (dokumentasi instabox: "Both timers restart
 after a pause and resume"; hitungan cooldown juga mulai dari awal bila
-run berakhir tanpa cooldown). Karena itu ada tiga cron tambahan:
+run berakhir tanpa cooldown). Karena itu ada enam cron siklus dengan
+jadwal pause 100 menit, plus satu watchdog:
 
-- `instabox-cycle-suspend` (jobid 15): `0 * * * *` — panggil
-  `POST /v1/machines/<id>/suspend` tiap jam.
-- `instabox-cycle-resume` (jobid 16): `1,2 * * * *` — panggil
-  `POST /v1/machines/<id>/resume` 1 menit kemudian (setelah suspend
-  selesai), dengan cadangan di menit ke-2.
-- `instabox-watchdog-start` (jobid 17): `*/10 * * * *` — panggil
-  `POST /v1/machines/<id>/start` dan `/resume`. Saat mesin running
-  keduanya no-op (`202`, operasi `succeeded`); saat mesin terlanjur
-  `stopped` (butuh `start`) atau `paused` (butuh `resume`) watchdog
-  menghidupkannya kembali maksimal 10 menit setelah cooldown selesai.
-  Service `wa-muse-bridge` yang `enabled` otomatis jalan lagi setelah boot.
+- `instabox-cycle-suspend` (jobid 15): `0 0,5,10,15,20 * * *`
+- `instabox-cycle-suspend-b` (jobid 18): `40 1,6,11,16,21 * * *`
+- `instabox-cycle-suspend-c` (jobid 19): `20 3,8,13,18,23 * * *`
+  Ketiganya memanggil `POST /v1/machines/<id>/suspend` di jadwal UTC
+  00:00, 01:40, 03:20, 05:00, 06:40, 08:20, 10:00, 11:40, 13:20, 15:00,
+  16:40, 18:20, 20:00, 21:40, 23:20 (siklus 100 menit), lalu reset ke
+  00:00 hari berikutnya (satu jeda pendek 40 menit sekali sehari).
+- `instabox-cycle-resume` (jobid 16): `1,2 0,5,10,15,20 * * *`
+- `instabox-cycle-resume-b` (jobid 20): `41,42 1,6,11,16,21 * * *`
+- `instabox-cycle-resume-c` (jobid 21): `21,22 3,8,13,18,23 * * *`
+  Ketiganya memanggil `POST /v1/machines/<id>/resume` 1 menit setelah
+  suspend selesai, dengan cadangan di menit ke-2.
+- `instabox-watchdog-start` (jobid 17): `5,15,25,35,45,55 * * * *` —
+  panggil `POST /v1/machines/<id>/start` dan `/resume`. Saat mesin
+  running keduanya no-op (`202`, operasi `succeeded`); saat mesin
+  terlanjur `stopped` (butuh `start`) atau `paused` (butuh `resume`)
+  watchdog menghidupkannya kembali maksimal 10 menit setelah cooldown
+  selesai. Menit `:05/:15/...` dipilih agar tidak bertabrakan dengan
+  menit suspend (`:00/:20/:40`) dan resume (`:01/:02`, `:21/:22`,
+  `:41/:42`). Service `wa-muse-bridge` yang `enabled` otomatis jalan
+  lagi setelah boot.
 
 Siklus 2 jam yang lama (`0 */2` dan `1,2 */2`) pernah gagal 23 Des 2026:
 resume menit ke-1 hanya menyisakan selisih beberapa detik sebelum batas
@@ -365,22 +376,29 @@ max-run 120 menit berikutnya, sehingga suatu siklus berakhir dengan mesin
 `stopped` (bukan `paused`). Cron `resume` lalu terus ditolak `409
 machine_not_running` ("only a suspended machine can be resumed; use
 start") dan bot mati sampai di-`instabox start` manual. Siklus per jam
-memberi jarak ±61 menit sebelum max-run; watchdog menangani kasus mesin
-terlanjur berhenti.
+(`0` dan `1,2`) sempat dipakai sebagai perbaikan darurat; sekarang
+siklus 100 menit memberi jarak ±20 menit sebelum max-run (mesin jalan
+±99 menit, suspend selesai ±1 menit kemudian), dan watchdog menangani
+kasus mesin terlanjur berhenti.
 
-Efeknya: kira-kira tiap jam mesin di-suspend ±1 menit (proses dibekukan
-sebentar), koneksi WA putus ±6–20 detik lalu reconnect otomatis, run
-dimulai ulang dari 120 menit, dan cooldown max-run tidak tercapai. Batas
-start free plan (50/jam, 100/hari) hanya menghitung mesin baru (create,
-fork, CI); start/resume mesin yang sudah ada tidak dihitung.
+Efeknya: kira-kira tiap 100 menit mesin di-suspend ±1 menit (proses
+dibekukan sebentar), koneksi WA putus ±6–20 detik lalu reconnect
+otomatis, run dimulai ulang dari 120 menit, dan cooldown max-run tidak
+tercapai. Ada 15 jadwal pause per hari karena reset tengah malam (alami
+24 jam / 100 menit = 14,4). Batas start free plan (50/jam, 100/hari)
+hanya menghitung mesin baru (create, fork, CI); start/resume mesin yang
+sudah ada tidak dihitung.
 
-Kalau ada job yang sedang berjalan saat jadwal pause tiap jam, bot
-mengirim pesan otomatis ke grup job tersebut ±30 detik sebelum menit `:00`
-(atau langsung saat job dimulai bila sisa waktu ke jadwal ≤60 detik):
+Kalau ada job yang sedang berjalan saat jadwal pause, bot mengirim pesan
+otomatis ke grup job tersebut ±30 detik sebelum jadwal pause (atau
+langsung saat job dimulai bila sisa waktu ke jadwal ≤60 detik):
 "⏳ Masih ada tugas yang sedang dikerjakan. Koneksi WhatsApp akan putus
 sebentar (beberapa detik) lalu tersambung lagi otomatis; hasil tugas tetap
 dikirim setelah selesai." Grup yang sedang `/diam` tidak dikirimi pesan.
-Satu job mendapat paling banyak satu pesan per jadwal pause.
+Satu job mendapat paling banyak satu pesan per jadwal pause. Jadwal pause
+di kode dihitung oleh `nextPauseBoundaryMs` (kelipatan 100 menit sejak
+00:00 UTC dengan reset tengah malam); kalau jadwal cron diubah, fungsi
+itu harus disesuaikan.
 
 Ini memanfaatkan perilaku reset yang memang didokumentasikan, bukan
 jaminan resmi 24/7: instabox bisa mengubah aturan paket gratis atau

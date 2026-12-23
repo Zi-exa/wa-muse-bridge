@@ -44,7 +44,7 @@ const {
   messageTimestampSeconds,
   isStaleMessage,
   looksLikeStatusReply,
-  nextHourBoundaryMs,
+  nextPauseBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -134,7 +134,8 @@ async function sendWA(
 }
 
 // Pemberitahuan otomatis ke grup bila job sedang berjalan saat jadwal
-// suspend/resume per jam (cron instabox-cycle-suspend di menit :00 UTC).
+// suspend/resume siklus 100 menit (cron instabox-cycle-suspend di menit
+// :00/:20/:40 UTC; lihat nextPauseBoundaryMs untuk jadwal lengkapnya).
 const PAUSE_NOTICE_LEAD_MS = 30 * 1000;
 const PAUSE_NOTICE_SOON_MS = 60 * 1000;
 const PAUSE_NOTICE_TEXT =
@@ -158,19 +159,19 @@ async function notifyPauseIfActive(job, boundaryMs) {
 }
 
 function maybeNotifyPauseSoon(job) {
-  const boundaryMs = nextHourBoundaryMs();
+  const boundaryMs = nextPauseBoundaryMs();
   if (boundaryMs - Date.now() <= PAUSE_NOTICE_SOON_MS) {
     void notifyPauseIfActive(job, boundaryMs);
   }
 }
 
-function schedulePauseNotice(boundaryMs = nextHourBoundaryMs()) {
+function schedulePauseNotice(boundaryMs = nextPauseBoundaryMs()) {
   const targetMs = boundaryMs - PAUSE_NOTICE_LEAD_MS;
   const delayMs = Math.max(0, targetMs - Date.now());
   pauseNoticeTimer = setTimeout(() => {
     pauseNoticeTimer = null;
     if (activeJob) void notifyPauseIfActive(activeJob, boundaryMs);
-    schedulePauseNotice(boundaryMs + 60 * 60 * 1000);
+    schedulePauseNotice(nextPauseBoundaryMs(boundaryMs + 1));
   }, delayMs);
   if (pauseNoticeTimer.unref) pauseNoticeTimer.unref();
 }

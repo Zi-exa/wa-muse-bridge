@@ -343,12 +343,21 @@ function parseCommand(text, botName = 'lekto') {
   };
 }
 
-/** Awal jam UTC berikutnya (menit :00) dalam epoch ms; selalu setelah nowMs. */
-function nextHourBoundaryMs(nowMs = Date.now()) {
+// Siklus pause/resume 100 menit: jadwal pause UTC 00:00, 01:40, 03:20, ...
+// 23:20, lalu reset ke 00:00 hari berikutnya (jeda pendek 40 menit sekali
+// sehari). 100 menit tidak membagi habis 24 jam, jadi jadwal dihitung dari
+// kelipatan 100 menit sejak tengah malam UTC.
+const PAUSE_CYCLE_STEP_MS = 100 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Jadwal pause berikutnya (epoch ms) yang selalu setelah nowMs. */
+function nextPauseBoundaryMs(nowMs = Date.now()) {
   const d = new Date(nowMs);
-  d.setUTCMinutes(0, 0, 0);
-  d.setUTCHours(d.getUTCHours() + 1);
-  return d.getTime();
+  const dayStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const offset = nowMs - dayStart;
+  const next =
+    (Math.floor(offset / PAUSE_CYCLE_STEP_MS) + 1) * PAUSE_CYCLE_STEP_MS;
+  return dayStart + (next >= DAY_MS ? DAY_MS : next);
 }
 
 module.exports = {
@@ -364,7 +373,7 @@ module.exports = {
   isStaleMessage,
   looksLikeStatusReply,
   stripLeadingProcessNarration,
-  nextHourBoundaryMs,
+  nextPauseBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,

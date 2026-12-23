@@ -13,7 +13,7 @@ const {
   isStaleMessage,
   looksLikeStatusReply,
   stripLeadingProcessNarration,
-  nextHourBoundaryMs,
+  nextPauseBoundaryMs,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -293,17 +293,38 @@ test('stripLeadingProcessNarration membuang narasi proses di awal ringkasan', ()
   );
 });
 
-test('nextHourBoundaryMs mengembalikan awal jam UTC berikutnya', () => {
+test('nextPauseBoundaryMs mengikuti jadwal pause siklus 100 menit', () => {
+  // 22:34 → jadwal pause berikutnya 23:20 (kelipatan 100 menit sejak 00:00).
   assert.equal(
-    nextHourBoundaryMs(Date.parse('2026-12-23T22:34:30Z')),
-    Date.parse('2026-12-23T23:00:00Z'),
+    nextPauseBoundaryMs(Date.parse('2026-12-23T22:34:30Z')),
+    Date.parse('2026-12-23T23:20:00Z'),
   );
+  // 23:20 tepat → jadwal berikutnya 00:00 hari berikutnya (reset harian).
   assert.equal(
-    nextHourBoundaryMs(Date.parse('2026-12-23T23:00:00Z')),
+    nextPauseBoundaryMs(Date.parse('2026-12-23T23:20:00Z')),
     Date.parse('2026-12-24T00:00:00Z'),
   );
   assert.equal(
-    nextHourBoundaryMs(Date.parse('2026-12-31T23:59:59Z')),
+    nextPauseBoundaryMs(Date.parse('2026-12-23T23:59:59Z')),
+    Date.parse('2026-12-24T00:00:00Z'),
+  );
+  // 00:00 tepat → 01:40; 01:39:59 → 01:40.
+  assert.equal(
+    nextPauseBoundaryMs(Date.parse('2026-12-24T00:00:00Z')),
+    Date.parse('2026-12-24T01:40:00Z'),
+  );
+  assert.equal(
+    nextPauseBoundaryMs(Date.parse('2026-12-24T01:39:59Z')),
+    Date.parse('2026-12-24T01:40:00Z'),
+  );
+  // 21:40 → 23:20.
+  assert.equal(
+    nextPauseBoundaryMs(Date.parse('2026-12-23T21:40:00Z')),
+    Date.parse('2026-12-23T23:20:00Z'),
+  );
+  // Pergantian tahun tetap mengikuti jadwal UTC.
+  assert.equal(
+    nextPauseBoundaryMs(Date.parse('2026-12-31T23:59:59Z')),
     Date.parse('2027-01-01T00:00:00Z'),
   );
 });
