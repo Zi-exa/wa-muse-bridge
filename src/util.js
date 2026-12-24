@@ -360,8 +360,22 @@ function nextPauseBoundaryMs(nowMs = Date.now()) {
   return dayStart + (next >= DAY_MS ? DAY_MS : next);
 }
 
+/** True bila buffer WebP animasi (chunk pertama VP8X dengan bit animasi 0x02). */
+function isAnimatedWebp(buffer) {
+  if (!buffer || buffer.length < 21 || typeof buffer.toString !== 'function') {
+    return false;
+  }
+  return (
+    buffer.toString('latin1', 0, 4) === 'RIFF' &&
+    buffer.toString('latin1', 8, 12) === 'WEBP' &&
+    buffer.toString('latin1', 12, 16) === 'VP8X' &&
+    (buffer[20] & 0x02) !== 0
+  );
+}
+
 module.exports = {
   digitsOnly,
+  isAnimatedWebp,
   normalizeNumber,
   detectIntent,
   extractInlineText,

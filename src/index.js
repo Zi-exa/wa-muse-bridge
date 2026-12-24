@@ -45,6 +45,7 @@ const {
   isStaleMessage,
   looksLikeStatusReply,
   nextPauseBoundaryMs,
+  isAnimatedWebp,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -52,6 +53,18 @@ const {
 } = require('./util');
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
+
+/** Lebar gambar dalam px via sharp (dimuat malas); null bila gagal. */
+async function imageWidthPx(fileAbs) {
+  try {
+    // eslint-disable-next-line global-require
+    const sharp = require('sharp');
+    const meta = await sharp(fileAbs).metadata();
+    return meta.width || null;
+  } catch {
+    return null;
+  }
+}
 
 for (const dir of [config.authDir, config.inboxDir, config.outDir]) {
   fs.mkdirSync(dir, { recursive: true });
@@ -1132,34 +1145,89 @@ async function handleJob(s, msg, intent, text, opts = {}) {
           }[ext] || 'application/octet-stream';
         let payload;
         let sentLabel = name;
+        // Salinan dokumen resolusi penuh untuk gambar lebar (HD): pesan
+        // foto biasa dikompresi server WhatsApp, dokumen dikirim apa adanya.
+        let hdDocument = null;
+        let animatedWebp = false;
         if (mime === 'image/webp') {
-          // WhatsApp tidak menampilkan WebP sebagai foto dengan andal; konversi
-          // ke PNG dulu. Bila ffmpeg gagal, kirim file aslinya sebagai dokumen.
-          const pngName = `${path.basename(name, path.extname(name))}.png`;
-          const pngAbs = path.join(attachDir, pngName);
           try {
-            execFileSync(
-              'ffmpeg',
-              ['-y', '-loglevel', 'error', '-i', fileAbs, '-frames:v', '1', pngAbs],
-              { timeout: 30000 },
+            animatedWebp = isAnimatedWebp(
+              fs.readFileSync(fileAbs).subarray(0, 21),
             );
-            if (!fs.existsSync(pngAbs) || !fs.statSync(pngAbs).size) {
-              throw new Error('hasil konversi kosong');
+          } catch {
+            animatedWebp = false;
+          }
+        }
+        if (animatedWebp) {
+          // Jangan bekukan animasi jadi 1 frame: kirim file aslinya.
+          payload = {
+            document: fs.readFileSync(fileAbs),
+            fileName: name,
+            mimetype: mime,
+            caption: `📎 File gambar dari Muse: ${name}`,
+          };
+        } else if (mime.startsWith('image/') && mime !== 'image/gif') {
+          let imageAbs = fileAbs;
+          let imageName = name;
+          let imageMime = mime;
+          if (mime === 'image/webp' || mime === 'image/png') {
+            // WebP tidak tampil andal sebagai foto dan PNG lossless sangat
+            // besar (mis. ±5 MB untuk 1408px); konversi ke JPEG kualitas
+            // tinggi agar ringan tapi tetap tajam. Bila ffmpeg gagal,
+            // WebP dikirim sebagai dokumen, PNG sebagai foto asli.
+            const jpgName = `${path.basename(name, path.extname(name))}.jpg`;
+            const jpgAbs = path.join(attachDir, jpgName);
+            try {
+              execFileSync(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-loglevel',
+                  'error',
+                  '-i',
+                  fileAbs,
+                  '-frames:v',
+                  '1',
+                  '-q:v',
+                  '2',
+                  jpgAbs,
+                ],
+                { timeout: 30000 },
+              );
+              if (!fs.existsSync(jpgAbs) || !fs.statSync(jpgAbs).size) {
+                throw new Error('hasil konversi kosong');
+              }
+              imageAbs = jpgAbs;
+              imageName = jpgName;
+              imageMime = 'image/jpeg';
+            } catch (err) {
+              log(`[job ${jobId}] gagal konversi ${name} ke JPG: ${err.message}`);
+              if (mime === 'image/webp') {
+                payload = {
+                  document: fs.readFileSync(fileAbs),
+                  fileName: name,
+                  mimetype: mime,
+                  caption: `📎 File gambar dari Muse: ${name}`,
+                };
+              }
             }
+          }
+          if (!payload) {
             payload = {
-              image: fs.readFileSync(pngAbs),
-              mimetype: 'image/png',
-              caption: `🖼️ Gambar dari Muse: ${pngName}`,
+              image: fs.readFileSync(imageAbs),
+              mimetype: imageMime,
+              caption: `🖼️ Gambar dari Muse: ${imageName}`,
             };
-            sentLabel = pngName;
-          } catch (err) {
-            log(`[job ${jobId}] gagal konversi ${name} ke PNG: ${err.message}`);
-            payload = {
-              document: fs.readFileSync(fileAbs),
-              fileName: name,
-              mimetype: mime,
-              caption: `📎 File gambar dari Muse: ${name}`,
-            };
+            sentLabel = imageName;
+            const width = await imageWidthPx(imageAbs);
+            if (width && width >= 900) {
+              hdDocument = {
+                abs: imageAbs,
+                name: imageName,
+                mimetype: imageMime,
+                width,
+              };
+            }
           }
         } else if (mime.startsWith('image/')) {
           payload = {
@@ -1178,6 +1246,29 @@ async function handleJob(s, msg, intent, text, opts = {}) {
         try {
           await sendWA(groupJid, payload, { quoted: msg });
           log(`[job ${jobId}] lampiran terkirim: ${sentLabel}`);
+          if (hdDocument) {
+            try {
+              await sendWA(
+                groupJid,
+                {
+                  document: fs.readFileSync(hdDocument.abs),
+                  fileName: hdDocument.name,
+                  mimetype: hdDocument.mimetype,
+                  caption:
+                    `📎 Versi HD asli (${hdDocument.width}px) — tanpa ` +
+                    `kompresi WhatsApp: ${hdDocument.name}`,
+                },
+                { quoted: msg },
+              );
+              log(
+                `[job ${jobId}] lampiran HD terkirim: ${hdDocument.name} (${hdDocument.width}px)`,
+              );
+            } catch (err) {
+              log(
+                `[job ${jobId}] gagal kirim versi HD ${hdDocument.name}: ${err?.message || err}`,
+              );
+            }
+          }
         } catch (err) {
           log(
             `[job ${jobId}] gagal kirim lampiran ${name}: ${err?.message || err}`,

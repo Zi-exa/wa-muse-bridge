@@ -193,6 +193,12 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   maksimum 20 MB (diatur `MAX_FILE_MB`). PDF hasil scan/gambar
   dibaca semampu Muse (OCR/vision); halaman yang tak terbaca
   akan dinyatakan di output skill ringkas.
+- Gambar hasil generate Muse diambil dalam resolusi HD (mis. 1408px)
+  lewat menu Save di viewer Muse, bukan pratinjau chat ±498px. Di
+  WhatsApp gambar dikirim sebagai foto JPEG kualitas tinggi; bila
+  lebarnya ≥900px disertai salinan dokumen resolusi penuh agar tidak
+  terkompresi server WhatsApp. WebP animasi dikirim sebagai dokumen
+  asli supaya animasinya utuh.
 
 ## Skill yang terpasang
 

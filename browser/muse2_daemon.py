@@ -14,6 +14,7 @@ Log manusiawi ke stderr. Stdin tertutup (bot mati) -> worker berhenti.
 """
 
 import argparse
+import base64
 import glob
 import json
 import os
@@ -316,6 +317,207 @@ def count_new_cards(driver, prompt_text=""):
         return 0
 
 
+def _close_generated_viewer(driver):
+    """Tutup viewer gambar Muse (tombol Close di kiri atas) bila terbuka.
+
+    Klik JS kadang baru berefek setelah animasi tutup selesai, jadi tunggu
+    sampai tombol Close benar-benar hilang; fallback klik WebDriver + Escape.
+    """
+    close_js = """
+    for (const b of document.querySelectorAll('button[aria-label="Close"]')) {
+      const r = b.getBoundingClientRect();
+      if ((b.offsetWidth || b.offsetHeight) > 0
+          && r.top >= 0 && r.top < 110 && r.left >= 0 && r.left < 110) {
+        b.setAttribute('data-bridge-close-modal', '1');
+        return true;
+      }
+    }
+    return false;
+    """
+    visible_js = """
+    for (const b of document.querySelectorAll('button[aria-label="Close"]')) {
+      const r = b.getBoundingClientRect();
+      if ((b.offsetWidth || b.offsetHeight) > 0
+          && r.top >= 0 && r.top < 110 && r.left >= 0 && r.left < 110) {
+        return true;
+      }
+    }
+    return false;
+    """
+    try:
+        for _ in range(3):
+            if not driver.execute_script(visible_js):
+                return
+            try:
+                driver.execute_script(close_js)
+                marked = driver.execute_script(
+                    "return !!document.querySelector("
+                    "'button[data-bridge-close-modal]');"
+                )
+                if marked:
+                    driver.execute_script(
+                        "const b = document.querySelector("
+                        "'button[data-bridge-close-modal]');"
+                        " b.click();"
+                        " b.removeAttribute('data-bridge-close-modal');"
+                    )
+            except Exception:
+                pass
+            for _ in range(8):
+                time.sleep(0.25)
+                try:
+                    if not driver.execute_script(visible_js):
+                        return
+                except Exception:
+                    return
+            # Belum hilang: coba klik WebDriver asli pada tombol yang ditandai.
+            try:
+                driver.execute_script(close_js)
+                el = driver.find_element(
+                    By.CSS_SELECTOR, "button[data-bridge-close-modal]"
+                )
+                el.click()
+                driver.execute_script(
+                    "const b = document.querySelector("
+                    "'button[data-bridge-close-modal]');"
+                    " if (b) b.removeAttribute('data-bridge-close-modal');"
+                )
+            except Exception:
+                pass
+            try:
+                driver.execute_script(
+                    "document.body.dispatchEvent(new KeyboardEvent("
+                    "'keydown', {key: 'Escape', bubbles: true}));"
+                )
+            except Exception:
+                pass
+            time.sleep(0.4)
+    except Exception:
+        pass
+
+
+def _save_generated_image(driver, job_id, idx):
+    """Unduh gambar hasil generate lewat viewer -> More options -> Save.
+
+    Pratinjau di bubble chat hanya ±498 px (blob). Menu Save menyimpan file
+    aslinya (mis. WebP 1408x1760) ke folder unduhan. Mengembalikan
+    (bytes, ext) atau None bila gagal.
+    """
+    opened = False
+    try:
+        clicked = driver.execute_script(
+            """
+            const img = document.querySelector(
+              'img[data-bridge-new-img="' + arguments[0] + '"]'
+            );
+            if (!img) return false;
+            const btn = img.closest('button');
+            if (!btn) return false;
+            btn.scrollIntoView({block: 'center'});
+            btn.click();
+            return true;
+            """,
+            idx,
+        )
+        if not clicked:
+            return None
+        opened = True
+        # Tunggu viewer terbuka, lalu tandai tombol More options kanan atas.
+        tagged = False
+        for _ in range(30):
+            time.sleep(0.2)
+            tagged = bool(
+                driver.execute_script(
+                    """
+                    document.querySelectorAll('[data-bridge-modal-more]')
+                      .forEach(x => x.removeAttribute('data-bridge-modal-more'));
+                    for (const b of document.querySelectorAll(
+                      'button[aria-label="More options"]'
+                    )) {
+                      const r = b.getBoundingClientRect();
+                      if ((b.offsetWidth || b.offsetHeight) > 0
+                          && r.top >= 0 && r.top < 110 && r.left > 900) {
+                        b.setAttribute('data-bridge-modal-more', '1');
+                        return true;
+                      }
+                    }
+                    return false;
+                    """
+                )
+            )
+            if tagged:
+                break
+        if not tagged:
+            return None
+        # Menu ini butuh klik WebDriver asli; .click() JS tidak membukanya.
+        more = driver.find_element(
+            By.CSS_SELECTOR, "button[data-bridge-modal-more]"
+        )
+        more.click()
+        save_item = None
+        for _ in range(25):
+            time.sleep(0.2)
+            for el in driver.find_elements(
+                By.XPATH, "//*[@role='menuitem' and normalize-space(.)='Save']"
+            ):
+                try:
+                    if el.is_displayed():
+                        save_item = el
+                        break
+                except Exception:
+                    continue
+            if save_item:
+                break
+        if save_item is None:
+            return None
+        clear_download_dir()
+        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        save_item.click()
+        downloaded = None
+        for _ in range(60):
+            time.sleep(0.5)
+            try:
+                fresh = [
+                    f
+                    for f in DOWNLOAD_DIR.glob("*")
+                    if f.is_file()
+                    and not f.name.endswith(".crdownload")
+                    and not f.name.endswith(".part")
+                    and f.stat().st_size > 128
+                ]
+            except OSError:
+                fresh = []
+            if fresh:
+                fresh.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+                downloaded = fresh[0]
+                break
+        if downloaded is None:
+            return None
+        raw = downloaded.read_bytes()
+        ext = downloaded.suffix.lstrip(".").lower() or "webp"
+        ext = {"jpeg": "jpg"}.get(ext, ext)
+        if not re.fullmatch(r"[a-z0-9]{2,5}", ext):
+            ext = "webp"
+        try:
+            downloaded.unlink()
+        except OSError:
+            pass
+        print(
+            f"[job {job_id}] gambar HD disimpan via menu Save ({len(raw)} bytes)",
+            file=sys.stderr,
+        )
+        return raw, ext
+    except Exception as exc:
+        print(
+            f"[job {job_id}] gagal Save gambar HD: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return None
+    finally:
+        if opened:
+            _close_generated_viewer(driver)
+
+
 def collect_attachments(driver, job_id, output, reply_text="", prompt_text=""):
     """Unduh lampiran file dari jawaban Muse (kartu -> '...' -> Download).
 
@@ -335,60 +537,108 @@ def collect_attachments(driver, job_id, output, reply_text="", prompt_text=""):
     saved = []
 
     # Gambar hasil generate Muse tampil di bubble terpisah (blob:/data:),
-    # bukan di dalam kartu file. Ambil gambar BARU setelah prompt job ini.
-    imgs = []
+    # bukan di dalam kartu file. Pratinjau di DOM hanya ±498 px; untuk
+    # gambar baru ambil file HD lewat viewer Muse (More options -> Save),
+    # dan pakai blob sebagai fallback bila menu Save gagal.
+    entries = []
     try:
-        imgs = driver.execute_async_script(
+        entries = driver.execute_script(
             PROMPT_AFTER_JS
             + """
-            const done = arguments[arguments.length - 1];
-            const els = [...document.querySelectorAll("img")]
-              .filter(e => e.offsetHeight > 0
+            const seen = new Set();
+            const els = [];
+            for (const e of document.querySelectorAll("img")) {
+              if (!(e.offsetHeight > 0
                 && isAfter(e)
                 && !e.hasAttribute("data-bridge-old")
                 && !(window.__bridgeOldImgs && window.__bridgeOldImgs.has(e.currentSrc || e.src || ""))
                 && (e.naturalWidth || e.width) >= 100
-                && /^(blob:|data:)/.test(e.currentSrc || e.src || ""));
-            const srcs = [...new Set(els.map(img => img.currentSrc || img.src || ""))].slice(0, 6);
-            Promise.all(srcs.map(async (u) => {
-              try {
-                const r = await fetch(u);
-                const b = await r.blob();
-                const data = await new Promise(res => {
-                  const fr = new FileReader();
-                  fr.onload = () => res(fr.result);
-                  fr.onerror = () => res("");
-                  fr.readAsDataURL(b);
-                });
-                return {mime: b.type, data};
-              } catch (e) { return null; }
-            })).then(list => done(list.filter(Boolean)));
+                && /^(blob:|data:)/.test(e.currentSrc || e.src || ""))) continue;
+              const src = e.currentSrc || e.src || "";
+              if (seen.has(src)) continue;
+              seen.add(src);
+              els.push(e);
+            }
+            document.querySelectorAll("[data-bridge-new-img]")
+              .forEach(e => e.removeAttribute("data-bridge-new-img"));
+            const picked = els.slice(0, 6);
+            picked.forEach((e, i) => e.setAttribute("data-bridge-new-img", String(i)));
+            return picked.map((e, i) => {
+              const btn = e.closest("button");
+              return {
+                idx: i,
+                open: Boolean(btn && /^open generated image/i.test(
+                  btn.getAttribute("aria-label") || ""
+                )),
+              };
+            });
             """,
             head,
         ) or []
     except Exception:
-        imgs = []
+        entries = []
 
-    import base64
-
-    for i, img in enumerate(imgs):
+    dest_dir = output.parent / "attachments"
+    img_num = 0
+    for entry in entries:
+        idx = entry.get("idx", 0)
+        raw = None
+        ext = ""
+        if entry.get("open"):
+            try:
+                hd = _save_generated_image(driver, job_id, idx)
+                if hd:
+                    raw, ext = hd
+            except Exception as exc:
+                print(
+                    f"[job {job_id}] gagal simpan gambar HD: {type(exc).__name__}",
+                    file=sys.stderr,
+                )
+        if raw is None:
+            # Fallback: ambil pratinjau blob dari DOM bila Save gagal.
+            try:
+                img = driver.execute_async_script(
+                    """
+                    const done = arguments[arguments.length - 1];
+                    const idx = arguments[0];
+                    const img = document.querySelector(
+                      'img[data-bridge-new-img="' + idx + '"]'
+                    );
+                    if (!img) { done(null); return; }
+                    const u = img.currentSrc || img.src || "";
+                    fetch(u).then(r => r.blob()).then(async b => {
+                      const data = await new Promise(res => {
+                        const fr = new FileReader();
+                        fr.onload = () => res(fr.result);
+                        fr.onerror = () => res("");
+                        fr.readAsDataURL(b);
+                      });
+                      done({mime: b.type, data});
+                    }).catch(() => done(null));
+                    """,
+                    idx,
+                )
+            except Exception:
+                img = None
+            if img:
+                data = img.get("data") or ""
+                if "," in data:
+                    raw = base64.b64decode(data.split(",", 1)[1])
+                    mime = img.get("mime") or "image/png"
+                    ext = mime.split("/")[-1].lower()
+                    ext = {"jpeg": "jpg", "pjpeg": "jpg"}.get(ext, ext)
+                    if not re.fullmatch(r"[a-z0-9]{2,5}", ext):
+                        ext = "png"
+        if raw is None:
+            continue
         try:
-            data = img.get("data") or ""
-            if "," not in data:
-                continue
-            raw = base64.b64decode(data.split(",", 1)[1])
-            mime = img.get("mime") or "image/png"
-            ext = mime.split("/")[-1].lower()
-            ext = {"jpeg": "jpg", "pjpeg": "jpg"}.get(ext, ext)
-            if not re.fullmatch(r"[a-z0-9]{2,5}", ext):
-                ext = "png"
-            dest_dir = output.parent / "attachments"
+            img_num += 1
             dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / f"gambar-{i + 1}.{ext}"
+            dest = dest_dir / f"gambar-{img_num}.{ext}"
             dest.write_bytes(raw)
             saved.append(str(dest))
             print(
-                f"[job {job_id}] gambar diunduh: {dest.name}",
+                f"[job {job_id}] gambar diunduh: {dest.name} ({len(raw)} bytes)",
                 file=sys.stderr,
             )
         except Exception:

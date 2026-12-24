@@ -19,6 +19,7 @@ const {
   sanitizeFilename,
   chunkText,
   normalizeNumber,
+  isAnimatedWebp,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -327,4 +328,23 @@ test('nextPauseBoundaryMs mengikuti jadwal pause siklus 100 menit', () => {
     nextPauseBoundaryMs(Date.parse('2026-12-31T23:59:59Z')),
     Date.parse('2027-01-01T00:00:00Z'),
   );
+});
+
+test('isAnimatedWebp mengenali header VP8X animasi dan statis', () => {
+  const header = (flags) => {
+    const buf = Buffer.alloc(21);
+    buf.write('RIFF', 0, 'latin1');
+    buf.write('WEBP', 8, 'latin1');
+    buf.write('VP8X', 12, 'latin1');
+    buf[20] = flags;
+    return buf;
+  };
+  assert.equal(isAnimatedWebp(header(0x02)), true);
+  assert.equal(isAnimatedWebp(header(0x12)), true);
+  assert.equal(isAnimatedWebp(header(0x00)), false);
+  assert.equal(isAnimatedWebp(header(0x10)), false);
+  // Bukan WebP / buffer pendek / kosong.
+  assert.equal(isAnimatedWebp(Buffer.from('bukan gambar sama sekali')), false);
+  assert.equal(isAnimatedWebp(Buffer.alloc(5)), false);
+  assert.equal(isAnimatedWebp(null), false);
 });
