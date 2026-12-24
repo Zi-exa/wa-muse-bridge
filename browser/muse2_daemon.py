@@ -946,25 +946,6 @@ def poll_thread_cards(driver, thread_url, harvest=False):
             cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
         except Exception:
             cards = []
-    if not cards and thread_url.endswith("7b6f7289"):
-        try:
-            driver.save_screenshot("/tmp/poll_nocards_7b6f.png")
-        except Exception:
-            pass
-    if not cards:
-        try:
-            diag = driver.execute_script(
-                "const m=[...document.querySelectorAll('div,article,section')]"
-                ".filter(e=>(e.innerText||'').includes('Scheduled task'));"
-                "const f=m[0];"
-                "return {n:m.length, tag:f?f.tagName:'', cls:f?String(f.className||'').slice(0,80):'', "
-                "text:f?(f.innerText||'').replace(/\\s+/g,' ').slice(0,160):'', "
-                "hasView:document.body.innerText.includes('View scheduled task')};"
-            )
-            print(f"[poll-diag] kosong thread={thread_url[-8:]} diag={diag}", file=sys.stderr)
-            driver.save_screenshot("/tmp/poll_nocards.png")
-        except Exception:
-            pass
     last_bubbles = []
     try:
         last_bubbles = driver.execute_script(LAST_BUBBLES_JS) or []
