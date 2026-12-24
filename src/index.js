@@ -1627,8 +1627,7 @@ async function handleMessages(s, messages, upsertType = 'notify') {
           groupJid,
           {
             text:
-              '🔇 Bot sedang distop oleh owner di grup ini, jadi tidak bisa dipakai dulu. ' +
-              'Hubungi owner kalau perlu diaktifkan lagi.',
+              '🔇 Bot sedang distop oleh owner di grup ini, jadi tidak bisa dipakai dulu.',
           },
           { quoted: msg },
         ).catch(() => {});
