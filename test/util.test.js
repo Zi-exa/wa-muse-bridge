@@ -502,10 +502,17 @@ test('getQuotedParticipant mengenali pengirim pesan yang di-quote', () => {
 
 test('parseScheduleTexts membaca panel/detail kartu terjadwal (UTC)', () => {
   const now = Date.parse('2026-12-24T04:20:00Z');
-  // Relatif dari baris aktif panel.
+  // Panel kanan diabaikan (tercampur tugas lain); hanya modal detail.
   assert.equal(
     parseScheduleTexts(
       { schedulePanel: 'Pengingat minum\nin 5 min\nOnce', scheduleDetail: '' },
+      now,
+    ),
+    null,
+  );
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: '', scheduleDetail: 'Pengingat minum\nin 5 min\nOnce' },
       now,
     )?.nextFireAt,
     Date.parse('2026-12-24T04:25:00Z'),
@@ -539,7 +546,7 @@ test('parseScheduleTexts membaca panel/detail kartu terjadwal (UTC)', () => {
   // Harian pada jam tertentu.
   assert.equal(
     parseScheduleTexts(
-      { schedulePanel: 'Every day at 7:00 AM', scheduleDetail: '' },
+      { schedulePanel: '', scheduleDetail: 'Every day at 7:00 AM' },
       now,
     )?.nextFireAt,
     Date.parse('2026-12-24T07:00:00Z'),

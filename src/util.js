@@ -688,19 +688,17 @@ const SCHEDULE_WEEKDAYS_UTC = {
 };
 
 /**
- * Baca jadwal berikutnya dari teks panel/detail terjadwal Muse.
- * Panel menampilkan waktu dalam zona browser (UTC di sandbox), jadi
- * waktu absolut ditafsirkan sebagai UTC. Mengembalikan {nextFireAt}
- * epoch ms kandidat terawal di masa depan, atau null bila tidak terbaca.
+ * Baca jadwal berikutnya dari teks modal detail kartu terjadwal Muse
+ * (hasil klik "View scheduled task" pada kartu di chat). Panel kanan
+ * sengaja tidak dipakai: isinya tercampur tugas-tugas lain. Modal
+ * menampilkan waktu dalam zona browser (UTC di sandbox), jadi waktu
+ * absolut ditafsirkan sebagai UTC. Mengembalikan {nextFireAt} epoch
+ * ms kandidat terawal di masa depan, atau null bila tidak terbaca.
  */
 function parseScheduleTexts(schedule, nowMs = Date.now()) {
-  const panelText = String(schedule?.schedulePanel || '');
   const detailText = String(schedule?.scheduleDetail || '');
   const detailMain = detailText.split(/run history/i)[0];
-  const combined = `${panelText}\n${detailMain}`.replace(
-    /,\s+(?=\d{1,2}:\d{2})/g,
-    ' ',
-  );
+  const combined = detailMain.replace(/,\s+(?=\d{1,2}:\d{2})/g, ' ');
   const nowDate = new Date(nowMs);
   const y = nowDate.getUTCFullYear();
   const mo = nowDate.getUTCMonth();

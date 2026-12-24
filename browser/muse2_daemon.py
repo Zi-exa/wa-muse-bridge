@@ -818,19 +818,6 @@ for (const card of picked) {
 return results;
 """
 
-PANEL_TEXT_JS = """
-const w = window.innerWidth || 1280;
-const leaves = [...document.querySelectorAll('*')].filter(e => {
-  const r = e.getBoundingClientRect();
-  return e.children.length === 0 && r.left > w * 0.62 && (e.innerText || e.textContent || '').trim();
-});
-return leaves
-  .map(e => (e.innerText || e.textContent || '').trim())
-  .filter(Boolean)
-  .slice(0, 80)
-  .join(String.fromCharCode(10));
-"""
-
 ROW_TAG_JS = """
 const title = arguments[0] || '';
 if (!title) return false;
@@ -880,7 +867,7 @@ _SCHEDULE_CACHE = {}
 
 
 def _fetch_card_schedule(driver, card):
-    """Klik 'View scheduled task' pada kartu, baca panel kanan + detailnya."""
+    """Klik 'View scheduled task' pada kartu, buka detailnya, baca modalnya."""
     panel_text = ""
     detail_text = ""
     view_idx = card.get("viewIdx")
@@ -894,10 +881,6 @@ def _fetch_card_schedule(driver, card):
     except Exception:
         return panel_text, detail_text
     time.sleep(1.5)
-    try:
-        panel_text = driver.execute_script(PANEL_TEXT_JS) or ""
-    except Exception:
-        panel_text = ""
     try:
         if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
             row = driver.find_element(By.CSS_SELECTOR, "[data-relay-row='1']")
