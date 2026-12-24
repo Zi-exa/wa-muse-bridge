@@ -1407,6 +1407,16 @@ def main() -> int:
                 "error": f"{type(exc).__name__}: {str(exc)[:200]}",
             }
         emit(result)
+        if result.get("status") == "OK":
+            _cards = result.get("cards", [])
+            print(
+                f"[poll-diag] thread={(job.get('poll_thread') or '')[-8:]} "
+                f"cards={len(_cards)} "
+                f"first={(_cards[0].get('title') if _cards else '')!r} "
+                f"pending={(_cards[0].get('pending') if _cards else '')} "
+                f"bubbles={len(result.get('lastBubbles', []))}",
+                file=sys.stderr,
+            )
         last_activity = time.time()
 
     try:
