@@ -828,13 +828,8 @@ const leaves = [...document.querySelectorAll('*')].filter(e => {
   return e.children.length === 0 && r.left > w * 0.62 && t && (t.startsWith(title) || title.startsWith(t));
 });
 if (!leaves.length) return false;
-let p = leaves[0];
-for (let i = 0; i < 6 && p; i++, p = p.parentElement) {
-  if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button' || p.tagName === 'LI') {
-    p.setAttribute('data-relay-row', '1');
-    return true;
-  }
-}
+// Tandai elemen judulnya langsung: klik di elemen ini bergelembung ke
+// handler baris di atasnya, sedangkan klik di kontainer luar tidak.
 leaves[0].setAttribute('data-relay-row', '1');
 return true;
 """
