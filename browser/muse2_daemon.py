@@ -937,24 +937,6 @@ def poll_thread_cards(driver, thread_url, harvest=False):
         if n_bubbles > 0:
             break
         time.sleep(0.25)
-    if n_bubbles == 0:
-        try:
-            head = (driver.execute_script("return (document.body.innerText || '').slice(0, 300);") or "").replace(chr(10), " | ")
-            print(f"[poll-diag] bubble kosong url={driver.current_url[:90]!r} head={head!r}", file=sys.stderr)
-            driver.save_screenshot("/tmp/poll_empty.png")
-        except Exception:
-            pass
-    # Widget kartu terjadwal termuat belakangan daripada teks bubble;
-    # tunggu sampai teksnya muncul di halaman (atau timeout) sebelum baca.
-    for _ in range(30):
-        try:
-            if driver.execute_script(
-                "return (document.body.innerText || '').includes('Scheduled task');"
-            ):
-                break
-        except Exception:
-            break
-        time.sleep(0.4)
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
@@ -1521,18 +1503,6 @@ def main() -> int:
                 "error": f"{type(exc).__name__}: {str(exc)[:200]}",
             }
         emit(result)
-        if result.get("status") == "OK":
-            _cards = result.get("cards", [])
-            _bubbles = result.get("lastBubbles", [])
-            print(
-                f"[poll-diag] thread={(job.get('poll_thread') or '')[-8:]} "
-                f"cards={len(_cards)} "
-                f"first={(_cards[0].get('title') if _cards else '')!r} "
-                f"pending={(_cards[0].get('pending') if _cards else '')} "
-                f"bubbles={len(_bubbles)} "
-                f"last={((_bubbles[-1] if _bubbles else '')[:160])!r}",
-                file=sys.stderr,
-            )
         last_activity = time.time()
 
     try:
