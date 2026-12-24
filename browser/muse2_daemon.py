@@ -875,16 +875,25 @@ def poll_thread_cards(driver, thread_url, harvest=False):
     inject_optimizations(driver)
     # Kotak pesan muncul sebelum bubble chat selesai dirender; tunggu
     # sampai bubble-nya ada supaya ekstraksi tidak membaca halaman kosong.
+    n_bubbles = 0
     for _ in range(28):
         try:
             n_bubbles = driver.execute_script(
-                "return document.querySelectorAll('[class*=markdown], .prose, article').length;"
+                "return [...document.querySelectorAll('[class*=markdown], .prose, article')]"
+                ".filter(e => (e.offsetWidth || e.offsetHeight) > 0 && (e.innerText || '').trim()).length;"
             ) or 0
         except Exception:
             n_bubbles = 0
         if n_bubbles > 0:
             break
         time.sleep(0.25)
+    if n_bubbles == 0:
+        try:
+            head = (driver.execute_script("return (document.body.innerText || '').slice(0, 300);") or "").replace(chr(10), " | ")
+            print(f"[poll-diag] bubble kosong url={driver.current_url[:90]!r} head={head!r}", file=sys.stderr)
+            driver.save_screenshot("/tmp/poll_empty.png")
+        except Exception:
+            pass
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
