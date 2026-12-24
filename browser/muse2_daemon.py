@@ -944,6 +944,17 @@ def poll_thread_cards(driver, thread_url, harvest=False):
             driver.save_screenshot("/tmp/poll_empty.png")
         except Exception:
             pass
+    # Widget kartu terjadwal termuat belakangan daripada teks bubble;
+    # tunggu sampai teksnya muncul di halaman (atau timeout) sebelum baca.
+    for _ in range(30):
+        try:
+            if driver.execute_script(
+                "return (document.body.innerText || '').includes('Scheduled task');"
+            ):
+                break
+        except Exception:
+            break
+        time.sleep(0.4)
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
