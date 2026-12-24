@@ -101,7 +101,6 @@ const seenMessageIds = new Set();
 let sock = null;
 let connected = false;
 let reconnectTimer = null;
-let queue = Promise.resolve();
 const connectionWaiters = new Set();
 const deniedGroupNotice = new Set();
 
@@ -1295,15 +1294,38 @@ async function handleJob(s, msg, intent, text, opts = {}) {
 
 let queueSize = 0;
 /** Tambahkan job ke antrean. false = antrean penuh. */
+/** Pembatas konkurensi job WA: maks config.parallelTabs job jalan
+ * bersamaan (selaras tab paralel daemon); sisanya mengantre FIFO. */
+let activeTaskCount = 0;
+const taskWaiters = [];
+
+async function runTaskLimited(task) {
+  let reserved = false;
+  if (activeTaskCount >= config.parallelTabs) {
+    await new Promise((resolve) => taskWaiters.push(resolve));
+    reserved = true;
+  }
+  if (!reserved) activeTaskCount += 1;
+  try {
+    await task();
+  } catch (err) {
+    log('antrean:', err?.message || String(err));
+  } finally {
+    activeTaskCount -= 1;
+    const next = taskWaiters.shift();
+    if (next) {
+      activeTaskCount += 1;
+      next();
+    }
+  }
+}
+
 function enqueue(task) {
   if (queueSize >= config.maxQueueSize) return false;
   queueSize += 1;
-  queue = queue
-    .then(task)
-    .catch((err) => log('antrean:', err?.message || String(err)))
-    .finally(() => {
-      queueSize -= 1;
-    });
+  runTaskLimited(task).finally(() => {
+    queueSize -= 1;
+  });
   return true;
 }
 

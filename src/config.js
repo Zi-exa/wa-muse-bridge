@@ -85,6 +85,8 @@ const config = {
   offlineMessageGraceSeconds: intFromEnv('OFFLINE_MESSAGE_GRACE_SECONDS', 180),
   // Batas antrean job (termasuk yang sedang berjalan) agar bot tidak dibanjiri.
   maxQueueSize: intFromEnv('MAX_QUEUE_SIZE', 6),
+  // Job WA yang boleh jalan bersamaan (selaras tab paralel daemon).
+  parallelTabs: Math.min(4, Math.max(1, intFromEnv('MUSE_PARALLEL_TABS', 2))),
   // Folder job lama di inbox/ dan out/ dihapus otomatis setelah sekian hari.
   jobRetentionDays: intFromEnv('JOB_RETENTION_DAYS', 7),
   // Grup baru yang belum disetujui: true = keluar otomatis setelah
