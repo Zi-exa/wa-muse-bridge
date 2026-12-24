@@ -34,6 +34,15 @@ def make_options(profile_dir, headless=True):
         # Kunci cookie harus sama di sesi desktop maupun headless (tanpa keyring).
         opts.add_argument("--password-store=basic")
         opts.add_argument("--window-size=1280,900")
+        # Tab latar (multi-tab) tidak boleh ditundukan timer/render-nya,
+        # dan komponen yang tidak dipakai bot dimatikan.
+        opts.add_argument("--disable-background-timer-throttling")
+        opts.add_argument("--disable-backgrounding-occluded-windows")
+        opts.add_argument("--disable-renderer-backgrounding")
+        opts.add_argument("--no-first-run")
+        opts.add_argument("--disable-default-apps")
+        opts.add_argument("--disable-sync")
+        opts.add_argument("--disable-translate")
         if headless:
             opts.add_argument("--headless=new")
         # Unduhan lampiran Muse (kartu -> Download) masuk ke folder tetap ini.

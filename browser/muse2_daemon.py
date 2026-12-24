@@ -1012,6 +1012,23 @@ return dedup.slice(-3);
 """
 
 
+OPTIMIZE_JS = """
+if (document.getElementById('relay-optim-style')) return;
+const st = document.createElement('style');
+st.id = 'relay-optim-style';
+st.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+(document.head || document.documentElement).appendChild(st);
+"""
+
+
+def inject_optimizations(driver):
+    """Matikan animasi/transisi halaman (load/render lebih ringan)."""
+    try:
+        driver.execute_script(OPTIMIZE_JS)
+    except Exception:
+        pass
+
+
 def _scroll_harvest(driver):
     """Scroll thread ke atas bertahap agar kartu lama yang jauh
     ter-render virtualisasi, lalu kembali ke bawah."""
@@ -1061,6 +1078,7 @@ def poll_thread_cards(driver, thread_url, harvest=False):
     wait_box(driver, timeout=30)
     if page_error(driver):
         raise RuntimeError("halaman muse.ai error saat polling thread")
+    inject_optimizations(driver)
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
@@ -1287,79 +1305,393 @@ def main() -> int:
 
     threading.Thread(target=reader, daemon=True).start()
 
+    # Multi-tab: satu proses Chrome, beberapa tab job paralel (default 2)
+    # + satu tab khusus relay polling. Job di tab berbeda = thread grup
+    # berbeda; daemon bergiliran melangkah di tiap tab aktif.
+    try:
+        max_parallel = max(
+            1, min(4, int(os.environ.get("MUSE_PARALLEL_TABS", "2")))
+        )
+    except Exception:
+        max_parallel = 2
+
+    job_tabs = [driver.current_window_handle] if driver else []
+    relay_tab = None
+    active = {}  # handle tab -> state job
+    job_queue = []
+    poll_queue = []
     last_activity = time.time()
+    stop_requested = False
+
+    def _switch(handle):
+        try:
+            driver.switch_to.window(handle)
+            return True
+        except Exception:
+            return False
+
+    def _new_tab():
+        driver.switch_to.new_window("tab")
+        handle = driver.current_window_handle
+        job_tabs.append(handle)
+        return handle
+
+    def _free_tab(handle):
+        active.pop(handle, None)
+        if handle not in job_tabs:
+            job_tabs.append(handle)
+
+    def _drop_tab(handle):
+        active.pop(handle, None)
+        if handle in job_tabs:
+            job_tabs.remove(handle)
+
+    def _fail_job(state, error):
+        shot = state["job"].get("screenshot")
+        if shot:
+            try:
+                p = Path(shot).expanduser()
+                p.parent.mkdir(parents=True, exist_ok=True)
+                driver.save_screenshot(str(p))
+            except Exception:
+                pass
+        emit(
+            {
+                "id": state["job"].get("id"),
+                "status": "ERROR",
+                "error": error,
+            }
+        )
+        print(f"[job {state['job'].get('id')}] gagal: {error}", file=sys.stderr)
+
+    def _retry_or_fail(state, error):
+        job = state["job"]
+        if not state["vpn_retried"]:
+            state["vpn_retried"] = True
+            try:
+                status = vpn_ensure(driver)
+            except Exception:
+                status = "unknown"
+            print(
+                f"[job {job.get('id')}] self-heal VPN: {status}",
+                file=sys.stderr,
+            )
+            if status == "connected":
+                state["phase"] = "navigate"
+                state["nav_started"] = False
+                return
+        if state["targets"]:
+            state["target"] = state["targets"].pop(0)
+            state["phase"] = "navigate"
+            state["nav_started"] = False
+            return
+        _fail_job(state, error)
+        _free_tab(state["handle"])
+
+    def _finish_wait(state):
+        if state["last"] and re.search(
+            r"\b(file|filenya|berkas|lampir|lampiran|pdf|docx?|xlsx?|pptx?|txt|md|"
+            r"gambar|gambarnya|foto|image|png|jpe?g|webp|gif|ilustrasi|kartun)\b",
+            state["last"],
+            re.I,
+        ):
+            state["phase"] = "grace"
+            state["grace_deadline"] = time.time() + 45
+            return
+        state["phase"] = "collect"
+
+    def _step_job(state):
+        job = state["job"]
+        if not _switch(state["handle"]):
+            _fail_job(state, "tab job hilang")
+            _drop_tab(state["handle"])
+            return
+        phase = state["phase"]
+        if phase == "navigate":
+            if not state["nav_started"]:
+                driver.get(state["target"])
+                state["nav_started"] = True
+                state["nav_at"] = time.time()
+                return
+            if time.time() - state["nav_at"] < 2:
+                return
+            try:
+                wait_box(driver, timeout=12)
+            except Exception:
+                _retry_or_fail(state, "kotak pesan tidak muncul")
+                return
+            inject_optimizations(driver)
+            if page_error(driver):
+                print(
+                    f"[job {job.get('id')}] thread error, mencoba thread baru",
+                    file=sys.stderr,
+                )
+                _retry_or_fail(state, "halaman muse.ai menampilkan error")
+                return
+            state["phase"] = "attach"
+            return
+        if phase == "attach":
+            if job.get("attach") is False:
+                state["attach_status"] = "skipped"
+            else:
+                state["attach_status"] = attach_file(driver, state["src"])
+            print(
+                f"[job {job.get('id')}] attach={state['attach_status']}",
+                file=sys.stderr,
+            )
+            mark_old_cards(driver)
+            state["phase"] = "send"
+            return
+        if phase == "send":
+            try:
+                via = send_prompt(driver, state["prompt_text"])
+                print(f"[job {job.get('id')}] sent_via={via}", file=sys.stderr)
+            except Exception as exc:
+                print(
+                    f"[job {job.get('id')}] gagal mengirim prompt: "
+                    f"{type(exc).__name__}, mencoba thread baru",
+                    file=sys.stderr,
+                )
+                _retry_or_fail(
+                    state, f"gagal mengirim prompt: {type(exc).__name__}"
+                )
+                return
+            state["phase"] = "wait_reply"
+            state["deadline"] = time.time() + max(30, state["timeout"])
+            state["stable"] = 0
+            state["prev"] = ""
+            state["prev_cards"] = -1
+            state["card_stable"] = 0
+            return
+        if phase == "wait_reply":
+            if page_error(driver):
+                _retry_or_fail(
+                    state, "halaman muse.ai error saat menunggu jawaban"
+                )
+                return
+            last = reply_after_prompt(driver, state["prompt_text"])
+            if last and last == state["prev"]:
+                state["stable"] += 1
+                # Selesai bila tombol Stop hilang, atau teks stabil 3x polling.
+                if not stop_visible(driver) or state["stable"] >= 3:
+                    state["last"] = last
+                    _finish_wait(state)
+                    return
+            else:
+                state["stable"] = 0
+            state["prev"] = last
+            if not last:
+                n_cards = count_new_cards(driver, state["prompt_text"])
+                n_imgs = count_new_images(driver, state["prompt_text"])
+                n_new = n_cards + n_imgs
+                if n_new > 0 and n_new == state["prev_cards"]:
+                    state["card_stable"] += 1
+                    if state["card_stable"] >= 2 and not stop_visible(driver):
+                        state["last"] = (
+                            "Gambar terlampir." if n_cards == 0 else "File terlampir."
+                        )
+                        _finish_wait(state)
+                        return
+                else:
+                    state["card_stable"] = 0
+                state["prev_cards"] = n_new
+            if time.time() > state["deadline"]:
+                if state["prev"]:
+                    state["last"] = state["prev"]
+                    _finish_wait(state)
+                else:
+                    _fail_job(state, "timeout menunggu jawaban")
+                    _free_tab(state["handle"])
+            return
+        if phase == "grace":
+            if (
+                count_new_cards(driver, state["prompt_text"])
+                or count_new_images(driver, state["prompt_text"])
+                or time.time() > state["grace_deadline"]
+            ):
+                state["phase"] = "collect"
+            return
+        if phase == "collect":
+            last = state["last"]
+            output = state["output"]
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(last + "\n", encoding="utf-8")
+            collect_attachments(
+                driver, job.get("id"), output, last, prompt_text=state["prompt_text"]
+            )
+            current = driver.current_url.split("?")[0].split("#")[0]
+            thread_url = (
+                current
+                if "/thread/" in current and not current.endswith("/thread/new")
+                else ""
+            )
+            emit(
+                {
+                    "id": job.get("id"),
+                    "status": "OK",
+                    "output_chars": len(last),
+                    "thread_url": thread_url,
+                }
+            )
+            _free_tab(state["handle"])
+            return
+
+    def _assign_jobs():
+        nonlocal last_activity
+        while job_queue and len(active) < max_parallel:
+            handle = next((h for h in job_tabs if h not in active), None)
+            if handle is None:
+                if len(job_tabs) >= max_parallel:
+                    break
+                try:
+                    handle = _new_tab()
+                except Exception:
+                    break
+            job = job_queue.pop(0)
+            try:
+                prompt_text = Path(job["prompt_file"]).read_text(encoding="utf-8")
+                src = Path(job["file"])
+                output = Path(job["output"])
+            except Exception as exc:
+                emit(
+                    {
+                        "id": job.get("id"),
+                        "status": "ERROR",
+                        "error": f"job tidak valid: {type(exc).__name__}",
+                    }
+                )
+                continue
+            targets = ([job.get("thread_url")] if job.get("thread_url") else []) + [
+                THREAD_NEW
+            ]
+            active[handle] = {
+                "handle": handle,
+                "job": job,
+                "src": src,
+                "prompt_text": prompt_text,
+                "output": output,
+                "timeout": int(job.get("timeout") or 300),
+                "targets": targets[1:],
+                "target": targets[0],
+                "phase": "navigate",
+                "nav_started": False,
+                "nav_at": 0,
+                "vpn_retried": False,
+                "stable": 0,
+                "prev": "",
+                "last": "",
+                "prev_cards": -1,
+                "card_stable": 0,
+                "deadline": 0,
+                "grace_deadline": 0,
+            }
+            last_activity = time.time()
+
+    def _run_one_poll():
+        nonlocal relay_tab, last_activity
+        job = poll_queue.pop(0)
+        job_id = job.get("id")
+        result = None
+        try:
+            if relay_tab is None or not _switch(relay_tab):
+                driver.switch_to.new_window("tab")
+                relay_tab = driver.current_window_handle
+            polled = poll_thread_cards(
+                driver,
+                job["poll_thread"],
+                harvest=bool(job.get("harvest")),
+            )
+            result = {
+                "id": job_id,
+                "status": "OK",
+                "thread_url": job["poll_thread"],
+                "cards": polled.get("cards", []),
+                "lastBubbles": polled.get("lastBubbles", []),
+            }
+        except Exception as exc:
+            result = {
+                "id": job_id,
+                "status": "ERROR",
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+            }
+        emit(result)
+        last_activity = time.time()
+
     try:
         while True:
+            # Drain stdin tanpa memblokir tab aktif.
+            while True:
+                try:
+                    item = q.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    stop_requested = True
+                    break
+                line = item.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                except Exception as exc:
+                    print(f"[browser] baris job tidak valid: {exc}", file=sys.stderr)
+                    continue
+                parsed["_queued_at"] = time.time()
+                if parsed.get("poll_thread"):
+                    poll_queue.append(parsed)
+                else:
+                    job_queue.append(parsed)
+                last_activity = time.time()
+
+            if (
+                stop_requested
+                and not active
+                and not job_queue
+                and not poll_queue
+            ):
+                break
+
+            if driver is None and (job_queue or poll_queue):
+                driver = launch_driver(profile)
+                holder["driver"] = driver
+                job_tabs = [driver.current_window_handle]
+                relay_tab = None
+                print(
+                    "[browser] browser dibuka ulang untuk job", file=sys.stderr
+                )
+
+            if driver is not None:
+                _assign_jobs()
+                for handle in list(active.keys()):
+                    state = active.get(handle)
+                    if state is not None:
+                        _step_job(state)
+                if poll_queue and (
+                    not active
+                    or time.time() - poll_queue[0].get("_queued_at", 0) > 15
+                ):
+                    _run_one_poll()
+
             if (
                 driver is not None
                 and idle_timeout > 0
+                and not active
+                and not job_queue
+                and not poll_queue
                 and time.time() - last_activity > idle_timeout
-                and q.empty()
             ):
                 close_driver(driver)
                 driver = None
                 holder["driver"] = None
-                print("[browser] idle: browser ditutup (hemat memori)", file=sys.stderr)
+                job_tabs = []
+                relay_tab = None
+                print(
+                    "[browser] idle: browser ditutup (hemat memori)",
+                    file=sys.stderr,
+                )
                 emit({"idle": True})
 
-            try:
-                item = q.get(timeout=1)
-            except queue.Empty:
-                continue
-            if item is None:
-                break
-
-            line = item.strip()
-            if not line:
-                continue
-            try:
-                job = json.loads(line)
-            except Exception as exc:
-                print(f"[browser] baris job tidak valid: {exc}", file=sys.stderr)
-                continue
-
-            job_id = job.get("id")
-            result = None
-            try:
-                if driver is None:
-                    driver = launch_driver(profile)
-                    holder["driver"] = driver
-                    print("[browser] browser dibuka ulang untuk job", file=sys.stderr)
-                if job.get("poll_thread"):
-                    polled = poll_thread_cards(
-                        driver,
-                        job["poll_thread"],
-                        harvest=bool(job.get("harvest")),
-                    )
-                    result = {
-                        "id": job_id,
-                        "status": "OK",
-                        "thread_url": job["poll_thread"],
-                        "cards": polled.get("cards", []),
-                        "lastBubbles": polled.get("lastBubbles", []),
-                    }
-                else:
-                    result = do_job(driver, job)
-            except Exception as exc:
-                result = {
-                    "id": job_id,
-                    "status": "ERROR",
-                    "error": f"{type(exc).__name__}: {str(exc)[:200]}",
-                }
-            finally:
-                shot = job.get("screenshot")
-                # Screenshot hanya untuk job gagal: menghemat waktu job sukses.
-                if shot and driver is not None and (
-                    not result or result.get("status") != "OK"
-                ):
-                    try:
-                        p = Path(shot).expanduser()
-                        p.parent.mkdir(parents=True, exist_ok=True)
-                        driver.save_screenshot(str(p))
-                    except Exception:
-                        pass
-            emit(result)
-            last_activity = time.time()
+            time.sleep(0.15)
     finally:
         close_driver(holder.get("driver"))
     return 0
