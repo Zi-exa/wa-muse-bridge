@@ -882,14 +882,27 @@ def _fetch_card_schedule(driver, card):
         return panel_text, detail_text
     time.sleep(1.5)
     try:
-        if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
+        # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
+        tagged = False
+        for _ in range(12):
+            try:
+                if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
+                    tagged = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        if tagged:
             row = driver.find_element(By.CSS_SELECTOR, "[data-relay-row='1']")
             row.click()
-            time.sleep(1.5)
-            try:
-                detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
-            except Exception:
-                detail_text = ""
+            for _ in range(10):
+                time.sleep(0.5)
+                try:
+                    detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
+                except Exception:
+                    detail_text = ""
+                if detail_text:
+                    break
             try:
                 driver.execute_script(CLOSE_MODAL_JS)
             except Exception:
@@ -943,9 +956,11 @@ def poll_thread_cards(driver, thread_url):
             panel_text, detail_text = _SCHEDULE_CACHE[cache_key]
         else:
             panel_text, detail_text = _fetch_card_schedule(driver, card)
-            _SCHEDULE_CACHE[cache_key] = (panel_text, detail_text)
-            while len(_SCHEDULE_CACHE) > 200:
-                _SCHEDULE_CACHE.pop(next(iter(_SCHEDULE_CACHE)))
+            # Jangan cache kegagalan fetch: polling berikutnya mencoba lagi.
+            if detail_text:
+                _SCHEDULE_CACHE[cache_key] = (panel_text, detail_text)
+                while len(_SCHEDULE_CACHE) > 200:
+                    _SCHEDULE_CACHE.pop(next(iter(_SCHEDULE_CACHE)))
         card["schedulePanel"] = panel_text
         card["scheduleDetail"] = detail_text
     return cards
