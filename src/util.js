@@ -668,164 +668,37 @@ function parseReminderRequest(rawText, nowMs = Date.now()) {
   return { kind: 'create', text: messageText, fireAtMs, repeat };
 }
 
-const SCHEDULE_MONTHS_UTC = {
-  jan: 0,
-  feb: 1,
-  mar: 2,
-  apr: 3,
-  may: 4,
-  jun: 5,
-  jul: 6,
-  aug: 7,
-  sep: 8,
-  oct: 9,
-  nov: 10,
-  dec: 11,
-};
-const SCHEDULE_WEEKDAYS_UTC = {
-  sunday: 0,
-  monday: 1,
-  tuesday: 2,
-  wednesday: 3,
-  thursday: 4,
-  friday: 5,
-  saturday: 6,
-};
-
 /**
- * Baca jadwal berikutnya dari teks modal detail kartu terjadwal Muse
- * (hasil klik "View scheduled task" pada kartu di chat). Panel kanan
- * sengaja tidak dipakai: isinya tercampur tugas-tugas lain. Modal
- * menampilkan waktu dalam zona browser (UTC di sandbox), jadi waktu
- * absolut ditafsirkan sebagai UTC. Mengembalikan {nextFireAt} epoch
- * ms kandidat terawal di masa depan, atau null bila tidak terbaca.
+ * Baca jadwal dari teks balasan konfirmasi Muse di chat (di atas kartu),
+ * mis. "Siap, kuingatkan makan sekitar pukul 01.13 WIB, kira-kira 5 menit
+ * lagi." atau "Siap, kuingatkan tes modal sekitar 5 menit lagi."
+ * Waktu absolut ditafsirkan sebagai WIB hari ini; relatif dihitung dari
+ * nowMs (saat balasan itu dibaca polling pertama kali). Mengembalikan
+ * {nextFireAt} epoch ms atau null bila tidak ada info waktu.
  */
-function parseScheduleTexts(schedule, nowMs = Date.now()) {
-  const detailText = String(schedule?.scheduleDetail || '');
-  const detailMain = detailText.split(/run history/i)[0];
-  const combined = detailMain.replace(/,\s+(?=\d{1,2}:\d{2})/g, ' ');
-  const nowDate = new Date(nowMs);
-  const y = nowDate.getUTCFullYear();
-  const mo = nowDate.getUTCMonth();
-  const da = nowDate.getUTCDate();
-  const hour12 = (h, ap) => {
-    let hour = h;
-    const suffix = String(ap || '').toLowerCase();
-    if (suffix === 'pm' && hour < 12) hour += 12;
-    else if (suffix === 'am' && hour === 12) hour = 0;
-    return hour;
-  };
-  const candidates = [];
-  const add = (epoch) => {
-    if (Number.isFinite(epoch) && epoch > nowMs - 120000) {
-      candidates.push(epoch);
-    }
-  };
-
-  let m = combined.match(/\b(today|tomorrow)\s+at\s+(\d{1,2}):(\d{2})\s*(am|pm)?/i);
+function parseAckSchedule(ackText, nowMs = Date.now()) {
+  const s = String(ackText || '');
+  let m = s.match(/pukul\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*WIB/i);
   if (m) {
-    const addDays = m[1].toLowerCase() === 'tomorrow' ? 1 : 0;
-    add(Date.UTC(y, mo, da + addDays, hour12(+m[2], m[4]), +m[3]));
+    const p = wibParts(nowMs);
+    let t =
+      wibEpoch(p.year, p.month, p.day, +m[1], +m[2]) +
+      (m[3] ? +m[3] * 1000 : 0);
+    if (t < nowMs - 120000) t += REMINDER_DAY_MS;
+    return { nextFireAt: t };
   }
-  m = combined.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/);
-  if (m) add(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
-  m = combined.match(
-    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?\s*(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?/i,
-  );
-  if (m) {
-    add(
-      Date.UTC(
-        m[3] ? +m[3] : y,
-        SCHEDULE_MONTHS_UTC[m[1].slice(0, 3).toLowerCase()],
-        +m[2],
-        hour12(+m[4], m[6]),
-        +m[5],
-      ),
-    );
-  }
-  m = combined.match(
-    /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(\d{4}))?\s*(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?/i,
-  );
-  if (m) {
-    add(
-      Date.UTC(
-        m[3] ? +m[3] : y,
-        SCHEDULE_MONTHS_UTC[m[2].slice(0, 3).toLowerCase()],
-        +m[1],
-        hour12(+m[4], m[6]),
-        +m[5],
-      ),
-    );
-  }
-
-  m = combined.match(
-    /\bin\s+(\d+)\s+(mins?|minutes?|hours?|hrs?|days?)\b/i,
-  );
-  if (m) {
-    const unit = m[2].toLowerCase();
-    const mult = unit.startsWith('min')
-      ? 60000
-      : unit.startsWith('hour') || unit.startsWith('hr')
-        ? 3600000
-        : REMINDER_DAY_MS;
-    candidates.push(nowMs + parseInt(m[1], 10) * mult);
-  }
-
-  m = combined.match(/every\s+day\s+at\s+(\d{1,2}):(\d{2})\s*(am|pm)?/i);
-  if (m) {
-    let t = Date.UTC(y, mo, da, hour12(+m[1], m[3]), +m[2]);
-    if (t <= nowMs) t += REMINDER_DAY_MS;
-    candidates.push(t);
-  }
-  m = combined.match(
-    /every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(\d{1,2}):(\d{2})\s*(am|pm)?/i,
-  );
-  if (m) {
-    const weekday = SCHEDULE_WEEKDAYS_UTC[m[1].toLowerCase()];
-    const delta = (weekday - nowDate.getUTCDay() + 7) % 7;
-    let t = Date.UTC(y, mo, da + delta, hour12(+m[2], m[4]), +m[3]);
-    if (t <= nowMs) t += 7 * REMINDER_DAY_MS;
-    candidates.push(t);
-  }
-
-  if (!candidates.length) {
-    const interval = combined.match(
-      /every\s+(\d+)\s+(minutes?|hours?|days?)\b/i,
-    );
-    const lastRun = detailText
-      .split(/run history/i)[1]
-      ?.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i);
-    if (interval && lastRun) {
-      const unit = interval[2].toLowerCase();
-      const step =
-        (unit.startsWith('min')
-          ? 60000
-          : unit.startsWith('hour')
-            ? 3600000
-            : REMINDER_DAY_MS) * parseInt(interval[1], 10);
-      let base = Date.UTC(
-        y,
-        mo,
-        da,
-        hour12(+lastRun[1], lastRun[3]),
-        +lastRun[2],
-      );
-      if (base > nowMs) base -= REMINDER_DAY_MS;
-      let t = base + step;
-      while (t <= nowMs) t += step;
-      candidates.push(t);
-    }
-  }
-
-  if (!candidates.length) return null;
-  candidates.sort((a, b) => a - b);
-  return { nextFireAt: candidates[0] };
+  m = s.match(/(\d+)\s*menit lagi/i);
+  if (m) return { nextFireAt: nowMs + +m[1] * 60000 };
+  if (/setengah jam lagi/i.test(s)) return { nextFireAt: nowMs + 30 * 60000 };
+  m = s.match(/(\d+)\s*jam lagi/i);
+  if (m) return { nextFireAt: nowMs + +m[1] * 3600000 };
+  return null;
 }
 
 module.exports = {
   digitsOnly,
   parseReminderRequest,
-  parseScheduleTexts,
+  parseAckSchedule,
   isAnimatedWebp,
   normalizeNumber,
   detectIntent,

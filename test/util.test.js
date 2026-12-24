@@ -23,7 +23,7 @@ const {
   normalizeNumber,
   isAnimatedWebp,
   parseReminderRequest,
-  parseScheduleTexts,
+  parseAckSchedule,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -504,72 +504,28 @@ test('getQuotedParticipant mengenali pengirim pesan yang di-quote', () => {
   assert.equal(getQuotedParticipant(null), null);
 });
 
-test('parseScheduleTexts membaca panel/detail kartu terjadwal (UTC)', () => {
-  const now = Date.parse('2026-12-24T04:20:00Z');
-  // Panel kanan diabaikan (tercampur tugas lain); hanya modal detail.
+test('parseAckSchedule membaca jam absolut dan relatif dari balasan Muse', () => {
+  const now = Date.parse('2026-12-24T11:31:00+07:00'); // 11:31 WIB
+  // Absolut dengan label WIB (format balasan Muse di chat).
   assert.equal(
-    parseScheduleTexts(
-      { schedulePanel: 'Pengingat minum\nin 5 min\nOnce', scheduleDetail: '' },
-      now,
-    ),
-    null,
-  );
-  assert.equal(
-    parseScheduleTexts(
-      { schedulePanel: '', scheduleDetail: 'Pengingat minum\nin 5 min\nOnce' },
-      now,
+    parseAckSchedule(
+      'Siap, kuingatkan makan sekitar pukul 01.13 WIB, kira-kira 5 menit lagi.',
+      Date.parse('2026-12-25T01:08:00+07:00'),
     )?.nextFireAt,
-    Date.parse('2026-12-24T04:25:00Z'),
+    Date.parse('2026-12-25T01:13:00+07:00'),
   );
-  // Absolut dari detail mengalahkan relatif bila lebih awal.
+  // Relatif "X menit lagi" dihitung dari waktu baca.
   assert.equal(
-    parseScheduleTexts(
-      {
-        schedulePanel: 'Pengingat minum\nin 9 min',
-        scheduleDetail: 'Pengingat minum\nOnce at Dec 24, 2026, 4:25 AM\nEnabled',
-      },
-      now,
-    )?.nextFireAt,
-    Date.parse('2026-12-24T04:25:00Z'),
-  );
-  // Tomorrow + different format tanggal.
-  assert.equal(
-    parseScheduleTexts(
-      { schedulePanel: '', scheduleDetail: 'Tomorrow at 7:00 AM\nEnabled' },
-      now,
-    )?.nextFireAt,
-    Date.parse('2026-12-25T07:00:00Z'),
+    parseAckSchedule('Siap, kuingatkan tes modal sekitar 5 menit lagi.', now)
+      ?.nextFireAt,
+    now + 5 * 60000,
   );
   assert.equal(
-    parseScheduleTexts(
-      { schedulePanel: '', scheduleDetail: '24 Dec 2026 11:30 AM' },
-      now,
-    )?.nextFireAt,
-    Date.parse('2026-12-24T11:30:00Z'),
+    parseAckSchedule('Siap, kuingatkan alarm 2 jam lagi.', now)?.nextFireAt,
+    now + 2 * 3600000,
   );
-  // Harian pada jam tertentu.
-  assert.equal(
-    parseScheduleTexts(
-      { schedulePanel: '', scheduleDetail: 'Every day at 7:00 AM' },
-      now,
-    )?.nextFireAt,
-    Date.parse('2026-12-24T07:00:00Z'),
-  );
-  // Interval dari run terakhir di riwayat.
-  assert.equal(
-    parseScheduleTexts(
-      {
-        schedulePanel: '',
-        scheduleDetail:
-          'Claude Pro invite hunter tiap 5 menit\nEvery 5 minutes\nRun history\nSucceeded 4:18 AM',
-      },
-      now,
-    )?.nextFireAt,
-    Date.parse('2026-12-24T04:23:00Z'),
-  );
-  // Tidak ada info jadwal.
-  assert.equal(
-    parseScheduleTexts({ schedulePanel: 'Pengingat minum', scheduleDetail: '' }, now),
-    null,
-  );
+  // Tanpa info waktu.
+  assert.equal(parseAckSchedule('Siap, kuingatkan ya.', now), null);
+  assert.equal(parseAckSchedule('', now), null);
+  assert.equal(parseAckSchedule(null, now), null);
 });

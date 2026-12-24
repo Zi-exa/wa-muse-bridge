@@ -50,7 +50,7 @@ const {
   looksLikeStatusReply,
   isAnimatedWebp,
   parseReminderRequest,
-  parseScheduleTexts,
+  parseAckSchedule,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -1864,7 +1864,7 @@ async function fireRemindersRelayOnce() {
           .digest('hex')
           .slice(0, 16);
         if (card.pending) {
-          const sched = parseScheduleTexts(card, Date.now());
+          const sched = parseAckSchedule(card.ackText, Date.now());
           const prevWatch = relaySeenStore.getWatch(watchKey);
           const nextFireAt = sched?.nextFireAt || prevWatch?.nextFireAt || null;
           relaySeenStore.setWatch(watchKey, {

@@ -751,31 +751,12 @@ picked.sort((a, b) =>
 const prose = [...document.querySelectorAll('[class*="markdown"], .prose, article')];
 const occ = {};
 const results = [];
-let viewIdx = 0;
 for (const card of picked) {
   const rawText = card.innerText || '';
   const lines = rawText.split(NL).map(x => x.trim()).filter(Boolean);
   const raw = lines.join(' ');
   const title = lines[0] || '';
   const desc = lines[2] || '';
-  let myViewIdx = null;
-  const viewLeaf = [...card.querySelectorAll('*')].filter(
-    e => e.children.length === 0 && (e.innerText || '').trim() === 'View scheduled task'
-  )[0];
-  if (viewLeaf) {
-    let p = viewLeaf;
-    let tagged = false;
-    for (let i = 0; i < 5 && p; i++, p = p.parentElement) {
-      if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button') {
-        p.setAttribute('data-relay-view', String(viewIdx));
-        tagged = true;
-        break;
-      }
-    }
-    if (!tagged) viewLeaf.setAttribute('data-relay-view', String(viewIdx));
-    myViewIdx = viewIdx;
-    viewIdx += 1;
-  }
   let following = '';
   for (const e of prose) {
     if (!(card.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
@@ -785,6 +766,12 @@ for (const card of picked) {
     if (t === title || t === desc) continue;
     following = t;
     break;
+  }
+  let ackText = '';
+  for (const e of prose) {
+    if (!(e.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    const t = (e.innerText || '').trim();
+    if (/ingat/i.test(t)) ackText = t.slice(0, 200);
   }
   let candidate = '';
   for (const line of lines) {
@@ -811,204 +798,11 @@ for (const card of picked) {
     occ: occ[occKey],
     title,
     desc,
-    viewIdx: myViewIdx,
+    ackText,
     raw: raw.slice(0, 300),
   });
 }
 return results;
-"""
-
-ROW_TAG_JS = """
-const title = arguments[0] || '';
-if (!title) return false;
-const w = window.innerWidth || 1280;
-const leaves = [...document.querySelectorAll('*')].filter(e => {
-  const r = e.getBoundingClientRect();
-  const t = (e.innerText || '').trim();
-  return e.children.length === 0 && r.left > w * 0.62 && t && (t.startsWith(title) || title.startsWith(t));
-});
-if (!leaves.length) return false;
-// Tandai elemen judulnya langsung: klik di elemen ini bergelembung ke
-// handler baris di atasnya, sedangkan klik di kontainer luar tidak.
-leaves[0].setAttribute('data-relay-row', '1');
-return true;
-"""
-
-DETAIL_TEXT_JS = """
-const leaf =
-  [...document.querySelectorAll('*')].filter(
-    e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
-  )[0] ||
-  [...document.querySelectorAll('*')].filter(
-    e => e.children.length === 0 && (e.innerText || '').trim() === 'Has not run yet'
-  )[0];
-if (!leaf) return '';
-let p = leaf;
-let best = '';
-for (let i = 0; i < 12 && p; i++, p = p.parentElement) {
-  const t = p.innerText || '';
-  if (t.length > 6000) break;
-  best = t;
-  if (t.includes('Edit in chat') || t.includes('Run now')) return t.slice(0, 4000);
-}
-return best.slice(0, 4000);
-"""
-
-CLOSE_MODAL_JS = """
-const btns = [...document.querySelectorAll('button[aria-label="Close"], button[aria-label="close"]')]
-  .filter(b => b.offsetWidth || b.offsetHeight);
-for (const b of btns) {
-  const r = b.getBoundingClientRect();
-  if (r.top < 250 && r.left > 250) { b.click(); return true; }
-}
-document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
-return false;
-"""
-
-_SCHEDULE_CACHE = {}
-
-
-def _fetch_card_schedule(driver, card):
-    """Klik 'View scheduled task' pada kartu, baca modal detailnya.
-
-    Klik View bisa langsung membuka modal detail kartu itu; bila belum,
-    klik baris tugasnya di panel kanan untuk membukanya.
-    """
-    panel_text = ""
-    detail_text = ""
-    view_idx = card.get("viewIdx")
-    if view_idx is None:
-        return panel_text, detail_text
-    try:
-        el = driver.find_element(
-            By.CSS_SELECTOR, f"[data-relay-view='{view_idx}']"
-        )
-        el.click()
-    except Exception:
-        return panel_text, detail_text
-    time.sleep(1.5)
-    print(
-        f"[poll] klik View kartu idx={view_idx} title={(card.get('title') or '')[:40]!r}",
-        file=sys.stderr,
-    )
-    try:
-        # Modal mungkin sudah terbuka dari klik View.
-        for _ in range(4):
-            try:
-                detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
-            except Exception:
-                detail_text = ""
-            if detail_text:
-                break
-            time.sleep(0.5)
-        if not detail_text:
-            # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
-            tagged = False
-            for _ in range(12):
-                try:
-                    if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
-                        tagged = True
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.5)
-            if tagged:
-                row = driver.find_element(
-                    By.CSS_SELECTOR, "[data-relay-row='1']"
-                )
-                try:
-                    driver.execute_script(
-                        "arguments[0].scrollIntoView({block: 'center'});", row
-                    )
-                    time.sleep(0.4)
-                except Exception:
-                    pass
-                try:
-                    row.click()
-                except Exception:
-                    # Baris panel kadang tertutup elemen lain; klik JS fallback.
-                    driver.execute_script("arguments[0].click();", row)
-                for _ in range(10):
-                    time.sleep(0.5)
-                    try:
-                        detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
-                    except Exception:
-                        detail_text = ""
-                    if detail_text:
-                        break
-        try:
-            driver.execute_script(CLOSE_MODAL_JS)
-        except Exception:
-            pass
-        time.sleep(0.6)
-    except Exception as exc:
-        print(f"[poll] fetch detail gagal: {type(exc).__name__}", file=sys.stderr)
-    if not detail_text:
-        try:
-            probe2 = driver.execute_script(
-                "return {edit: document.body.innerText.includes('Edit in chat'), "
-                "notRun: document.body.innerText.includes('Has not run yet'), "
-                "runHist: document.body.innerText.includes('Run history')};"
-            )
-            print(f"[poll] probe modal: {probe2}", file=sys.stderr)
-            driver.save_screenshot("/tmp/poll_fetch_fail.png")
-        except Exception:
-            pass
-    print(
-        f"[poll] detail kartu idx={view_idx} len={len(detail_text)} "
-        f"head={(detail_text[:220] or '')!r}",
-        file=sys.stderr,
-    )
-    return panel_text, detail_text
-
-SCROLL_UP_JS = """
-const bubble = document.querySelector('[class*="markdown"], .prose, article');
-let el = bubble;
-while (el && el !== document.body) {
-  let handled = false;
-  try {
-    const cs = getComputedStyle(el);
-    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
-      handled = true;
-    }
-  } catch (e) { /* abaikan */ }
-  if (handled) break;
-  el = el.parentElement;
-}
-if (!el || el === document.body) return null;
-el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 0.85);
-return {top: el.scrollTop, max: el.scrollHeight - el.clientHeight};
-"""
-
-SCROLL_BOTTOM_JS = """
-const bubble = document.querySelector('[class*="markdown"], .prose, article');
-let el = bubble;
-while (el && el !== document.body) {
-  let handled = false;
-  try {
-    const cs = getComputedStyle(el);
-    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
-      handled = true;
-    }
-  } catch (e) { /* abaikan */ }
-  if (handled) break;
-  el = el.parentElement;
-}
-if (!el || el === document.body) return null;
-el.scrollTop = el.scrollHeight;
-return el.scrollTop;
-"""
-
-LAST_BUBBLES_JS = """
-const els = [...document.querySelectorAll('[class*="markdown"], .prose, article')]
-  .filter(e => (e.offsetWidth || e.offsetHeight) > 0)
-  .map(e => (e.innerText || '').trim())
-  .filter(Boolean);
-const dedup = [];
-for (const t of els) {
-  if (!dedup.length || dedup[dedup.length - 1] !== t) dedup.push(t);
-}
-return dedup.slice(-3);
 """
 
 
@@ -1082,27 +876,6 @@ def poll_thread_cards(driver, thread_url, harvest=False):
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
-    for card in cards:
-        card["schedulePanel"] = ""
-        card["scheduleDetail"] = ""
-        if not card.get("pending"):
-            continue
-        cache_key = (
-            thread_url,
-            card.get("raw") or "",
-            card.get("pendingMessage") or "",
-        )
-        if cache_key in _SCHEDULE_CACHE:
-            panel_text, detail_text = _SCHEDULE_CACHE[cache_key]
-        else:
-            panel_text, detail_text = _fetch_card_schedule(driver, card)
-            # Jangan cache kegagalan fetch: polling berikutnya mencoba lagi.
-            if detail_text:
-                _SCHEDULE_CACHE[cache_key] = (panel_text, detail_text)
-                while len(_SCHEDULE_CACHE) > 200:
-                    _SCHEDULE_CACHE.pop(next(iter(_SCHEDULE_CACHE)))
-        card["schedulePanel"] = panel_text
-        card["scheduleDetail"] = detail_text
     last_bubbles = []
     try:
         last_bubbles = driver.execute_script(LAST_BUBBLES_JS) or []
