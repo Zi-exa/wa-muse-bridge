@@ -22,7 +22,6 @@ const {
   browserStatus,
 } = require('./muse');
 const { isMuted, setMuted } = require('./group-settings');
-const { createStore } = require('./reminders');
 const { createRelayStore } = require('./reminder-relay');
 const {
   isApproved,
@@ -50,8 +49,6 @@ const {
   nextPauseBoundaryMs,
   isAnimatedWebp,
   parseReminderRequest,
-  formatReminderTime,
-  formatReminderWhen,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -60,7 +57,6 @@ const {
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
-const reminderStore = createStore();
 const relaySeenStore = createRelayStore();
 
 /** Lebar gambar dalam px via sharp (dimuat malas); null bila gagal. */
@@ -1742,46 +1738,6 @@ function scheduleReconnect(delayMs = 5000) {
   }, delayMs);
 }
 
-// Scheduler pengingat: cek tiap 20 detik, kirim yang jatuh tempo ke chat
-// asalnya. Data persisten di data/reminders.json, jadi pengingat yang lewat
-// saat sandbox pause siklus 100 menit langsung terkirim setelah resume.
-let reminderTimer = null;
-let reminderTickRunning = false;
-
-async function fireDueRemindersOnce() {
-  if (reminderTickRunning) return;
-  reminderTickRunning = true;
-  try {
-    for (const r of reminderStore.due(Date.now())) {
-      if (isMuted(r.jid)) continue;
-      try {
-        await sendWA(r.jid, { text: `⏰ Pengingat: ${r.text}` });
-        reminderStore.complete(r.id, Date.now());
-        log(`pengingat terkirim id=${r.id} jid=${r.jid} repeat=${r.repeat?.type}`);
-      } catch (err) {
-        // Gagal kirim: biarkan untuk dicoba lagi pada tick berikutnya.
-        log(`pengingat gagal terkirim id=${r.id}: ${err?.message || err}`);
-      }
-    }
-  } finally {
-    reminderTickRunning = false;
-  }
-}
-
-function startReminderScheduler() {
-  if (reminderTimer) return;
-  const tick = () =>
-    fireDueRemindersOnce().catch((err) =>
-      log('scheduler pengingat:', err?.message || String(err)),
-    );
-  tick();
-  reminderTimer = setInterval(tick, 20000);
-  reminderTimer.unref?.();
-  log(
-    `scheduler pengingat aktif (${reminderStore.load().length} pengingat tersimpan)`,
-  );
-}
-
 // Relay pengingat Muse -> WhatsApp: polling thread Muse tiap grup/DM
 // yang punya sesi, dan meneruskan kartu pengingat terjadwal yang baru
 // ("Mengirim pengingat: ...") ke chat asalnya. Dedupe persisten di
@@ -1878,7 +1834,6 @@ async function startSocket() {
     }
     if (connection === 'open') {
       flushConnectionWaiters(s);
-      startReminderScheduler();
       startReminderRelay();
       log('terhubung sebagai', s.user?.id || '(nomor bot)');
       log('identitas bot (pn/lid):', myIdentities().join(', '));

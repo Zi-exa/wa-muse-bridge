@@ -21,9 +21,6 @@ const {
   normalizeNumber,
   isAnimatedWebp,
   parseReminderRequest,
-  formatReminderTime,
-  formatReminderWhen,
-  nextReminderFireMs,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -452,39 +449,5 @@ test('parseReminderRequest membaca daftar dan batalkan pengingat', () => {
   assert.match(
     parseReminderRequest('hapus pengingat', now).error,
     /Sebutkan ID/,
-  );
-});
-
-test('format dan perhitungan jadwal pengingat berikutnya', () => {
-  const fire = Date.parse('2026-12-25T07:00:00+07:00'); // Jumat
-  assert.equal(
-    formatReminderTime(fire),
-    'Jumat, 25 Desember 2026 07:00 WIB',
-  );
-  assert.equal(
-    formatReminderWhen({ nextFireAt: fire, repeat: { type: 'once' } }),
-    'Jumat, 25 Desember 2026 07:00 WIB',
-  );
-  const daily = { nextFireAt: fire, repeat: { type: 'daily' } };
-  assert.equal(formatReminderWhen(daily), 'Tiap hari 07:00 WIB');
-  assert.equal(
-    nextReminderFireMs(daily, fire + 2 * 86400000 + 1000),
-    fire + 3 * 86400000,
-  );
-  const weekly = {
-    nextFireAt: fire,
-    repeat: { type: 'weekly', weekday: 5 },
-  };
-  assert.equal(formatReminderWhen(weekly), 'Tiap Jumat 07:00 WIB');
-  assert.equal(
-    nextReminderFireMs(weekly, fire + 1),
-    fire + 7 * 86400000,
-  );
-  assert.equal(
-    nextReminderFireMs(
-      { nextFireAt: fire, repeat: { type: 'once' } },
-      fire + 86400000,
-    ),
-    null,
   );
 });

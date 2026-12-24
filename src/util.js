@@ -390,15 +390,6 @@ const REMINDER_WEEKDAYS = {
   jumat: 5,
   sabtu: 6,
 };
-const REMINDER_WEEKDAY_NAMES = [
-  'Minggu',
-  'Senin',
-  'Selasa',
-  'Rabu',
-  'Kamis',
-  'Jumat',
-  'Sabtu',
-];
 const REMINDER_MONTHS = {
   januari: 0,
   februari: 1,
@@ -413,21 +404,6 @@ const REMINDER_MONTHS = {
   november: 10,
   desember: 11,
 };
-const REMINDER_MONTH_NAMES = [
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-];
-
 function wibParts(ms) {
   const d = new Date(ms + WIB_OFFSET_MS);
   return {
@@ -442,42 +418,6 @@ function wibParts(ms) {
 
 function wibEpoch(year, month, day, hour, minute) {
   return Date.UTC(year, month, day, hour, minute, 0) - WIB_OFFSET_MS;
-}
-
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
-
-/** "Kamis, 24 Desember 2026 10:30 WIB" untuk epoch ms. */
-function formatReminderTime(ms) {
-  const p = wibParts(ms);
-  return (
-    `${REMINDER_WEEKDAY_NAMES[p.weekday]}, ${p.day} ` +
-    `${REMINDER_MONTH_NAMES[p.month]} ${p.year} ` +
-    `${pad2(p.hour)}:${pad2(p.minute)} WIB`
-  );
-}
-
-/** Ringkasan jadwal untuk konfirmasi/daftar, mis. "Tiap hari 06:00 WIB". */
-function formatReminderWhen(reminder) {
-  const p = wibParts(reminder.nextFireAt);
-  const hm = `${pad2(p.hour)}:${pad2(p.minute)}`;
-  if (reminder.repeat?.type === 'daily') return `Tiap hari ${hm} WIB`;
-  if (reminder.repeat?.type === 'weekly') {
-    return `Tiap ${REMINDER_WEEKDAY_NAMES[reminder.repeat.weekday]} ${hm} WIB`;
-  }
-  return formatReminderTime(reminder.nextFireAt);
-}
-
-/** Kemunculan berikutnya (> nowMs) untuk pengingat berulang; null bila sekali. */
-function nextReminderFireMs(reminder, nowMs) {
-  const type = reminder?.repeat?.type;
-  if (type !== 'daily' && type !== 'weekly') return null;
-  if (!Number.isFinite(reminder.nextFireAt)) return null;
-  const step = type === 'daily' ? REMINDER_DAY_MS : 7 * REMINDER_DAY_MS;
-  let t = reminder.nextFireAt;
-  while (t <= nowMs) t += step;
-  return t;
 }
 
 function applyDayPart(hour, suffix) {
@@ -721,9 +661,6 @@ function parseReminderRequest(rawText, nowMs = Date.now()) {
 module.exports = {
   digitsOnly,
   parseReminderRequest,
-  formatReminderTime,
-  formatReminderWhen,
-  nextReminderFireMs,
   isAnimatedWebp,
   normalizeNumber,
   detectIntent,

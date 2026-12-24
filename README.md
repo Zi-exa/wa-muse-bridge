@@ -210,8 +210,7 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   thread itu lewat daemon browser (job khusus, antre seperti job
   biasa) dan meneruskan isinya ke WhatsApp, dengan deduplikasi
   persisten di `data/reminder-relay.json`. `/pengingat` di grup/DM
-  owner juga diteruskan ke Muse. Scheduler lokal lama
-  (`data/reminders.json`) masih ada hanya untuk entri lama.
+  owner juga diteruskan ke Muse.
 
 ## Skill yang terpasang
 
