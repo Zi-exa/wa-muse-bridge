@@ -1310,7 +1310,7 @@ def main() -> int:
     # berbeda; daemon bergiliran melangkah di tiap tab aktif.
     try:
         max_parallel = max(
-            1, min(4, int(os.environ.get("MUSE_PARALLEL_TABS", "2")))
+            1, min(5, int(os.environ.get("MUSE_PARALLEL_TABS", "5")))
         )
     except Exception:
         max_parallel = 2

@@ -82,7 +82,7 @@ Aturan mode browser:
   bot + daemon Python kecil yang tersisa. Job berikutnya membuka
   browser lagi. Set `0` untuk tidak pernah menutup.
 - Pekerjaan antre oleh bridge, lalu dikerjakan paralel oleh daemon
-  browser multi-tab (default 2 job bersamaan, `MUSE_PARALLEL_TABS`);
+  browser multi-tab (default 5 job bersamaan, `MUSE_PARALLEL_TABS`);
   tab relay polling terpisah. Di dalam satu grup (satu thread Muse)
   job tetap berurutan karena satu percakapan.
 - Sesi muse.ai di profile itu yang dipakai; kalau sesi berakhir
@@ -120,8 +120,8 @@ Di `.env`, hal yang paling penting:
 - `OFFLINE_MESSAGE_GRACE_SECONDS` (180) — pesan lebih tua dari ini
   diabaikan saat reconnect, supaya riwayat lama tidak jadi job baru.
 - `MAX_QUEUE_SIZE` (6) — batas antrean job, termasuk yang berjalan.
-- `MUSE_PARALLEL_TABS` (2) — jumlah job browser paralel (multi-tab di
-  satu Chrome; tab relay terpisah). Naikkan bertahap bila stabil.
+- `MUSE_PARALLEL_TABS` (5) — jumlah job browser paralel (multi-tab di
+  satu Chrome; tab relay terpisah). Batas atas di kode: 5.
 - `JOB_RETENTION_DAYS` (7) — folder job lama di `inbox/`/`out/` dihapus.
 - `AUTO_LEAVE_NEW_GROUPS` (true) dan `JOIN_APPROVAL_MINUTES` (10) —
   perilaku saat bot ditambahkan ke grup yang belum disetujui.
@@ -193,7 +193,7 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   isi ringkasannya.
 - Humanisasi file panjang dikirim balik sebagai `hasil-humanisasi.txt`
   (berlaku juga untuk `/skill humanisasi-file`).
-- Job diproses paralel antargrup oleh daemon multi-tab (default 2
+- Job diproses paralel antargrup oleh daemon multi-tab (maks. 5
   bersamaan; dalam satu grup tetap berurutan dalam thread-nya),
   timeout default 10 menit per job.
 - Balasan Muse yang hanya berupa kalimat status ("Ini filenya", "Sudah dibuat")
