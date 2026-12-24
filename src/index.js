@@ -1782,7 +1782,12 @@ async function fireRemindersRelayOnce() {
           .update(`${threadUrl}|${card.message}|${card.occ || 1}`)
           .digest('hex')
           .slice(0, 16);
-        if (relaySeenStore.has(fp)) continue;
+        // Dedupe berjendela: kartu yang sama yang muncul lagi >12 jam
+        // kemudian (pengingat berulang) diteruskan lagi.
+        const seenAt = relaySeenStore.list()[fp];
+        if (seenAt && Date.now() - Date.parse(seenAt) < 12 * 3600 * 1000) {
+          continue;
+        }
         try {
           await sendWA(jid, { text: `⏰ Pengingat: ${card.message}` });
           relaySeenStore.mark(fp);

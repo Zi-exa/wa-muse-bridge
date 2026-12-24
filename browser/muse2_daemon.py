@@ -733,13 +733,12 @@ def page_error(driver):
 
 
 SCHEDULED_CARDS_JS = """
-const marker = 'Mengirim pengingat:';
+const NL = String.fromCharCode(10);
 const all = [...document.querySelectorAll('div,article,section')];
 const cands = all.filter(e => {
   const t = e.innerText || '';
-  return t.includes(marker) && t.length < 3000;
+  return t.includes('Scheduled task') && t.includes('View scheduled task') && t.length < 3000;
 });
-// Pilih kandidat terkecil yang tidak saling mengandung.
 cands.sort((a, b) => (a.innerText.length - b.innerText.length));
 const picked = [];
 for (const c of cands) {
@@ -749,19 +748,40 @@ for (const c of cands) {
 picked.sort((a, b) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1
 );
+const prose = [...document.querySelectorAll('[data-testid*="message" i], article, .prose, [class*="markdown"]')];
 const occ = {};
-return picked.map(c => {
-  const text = c.innerText || '';
-  const m = text.match(/Mengirim pengingat:\\s*([^\\n]+)/);
-  let message = m ? m[1].trim() : '';
-  message = message.replace(/\\s*View scheduled task.*$/i, '').trim();
+const results = [];
+for (const card of picked) {
+  const rawText = card.innerText || '';
+  const lines = rawText.split(NL).map(x => x.trim()).filter(Boolean);
+  const raw = lines.join(' ');
+  const title = lines[0] || '';
+  const desc = lines[2] || '';
+  let message = '';
+  for (const line of lines) {
+    if (line.startsWith('Mengirim pengingat:')) {
+      message = line.slice('Mengirim pengingat:'.length).trim();
+      const vi = message.indexOf('View scheduled task');
+      if (vi >= 0) message = message.slice(0, vi).trim();
+      break;
+    }
+  }
+  if (!message) {
+    for (const e of prose) {
+      if (!(card.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (!(e.offsetWidth || e.offsetHeight)) continue;
+      const t = (e.innerText || '').trim();
+      if (!t || t.includes('Scheduled task')) continue;
+      if (t === title || t === desc) continue;
+      message = t;
+      break;
+    }
+  }
+  if (!message) continue;
   occ[message] = (occ[message] || 0) + 1;
-  return {
-    message,
-    occ: occ[message],
-    raw: text.replace(/\\s+/g, ' ').trim().slice(0, 300),
-  };
-}).filter(c => c.message);
+  results.push({message, occ: occ[message], title, raw: raw.slice(0, 300)});
+}
+return results;
 """
 
 
