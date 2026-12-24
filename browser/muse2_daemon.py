@@ -898,7 +898,18 @@ def _fetch_card_schedule(driver, card):
             time.sleep(0.5)
         if tagged:
             row = driver.find_element(By.CSS_SELECTOR, "[data-relay-row='1']")
-            row.click()
+            try:
+                driver.execute_script(
+                    "arguments[0].scrollIntoView({block: 'center'});", row
+                )
+                time.sleep(0.4)
+            except Exception:
+                pass
+            try:
+                row.click()
+            except Exception:
+                # Baris panel kadang tertutup elemen lain; klik JS sebagai fallback.
+                driver.execute_script("arguments[0].click();", row)
             for _ in range(10):
                 time.sleep(0.5)
                 try:
