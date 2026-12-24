@@ -874,7 +874,11 @@ _SCHEDULE_CACHE = {}
 
 
 def _fetch_card_schedule(driver, card):
-    """Klik 'View scheduled task' pada kartu, buka detailnya, baca modalnya."""
+    """Klik 'View scheduled task' pada kartu, baca modal detailnya.
+
+    Klik View bisa langsung membuka modal detail kartu itu; bila belum,
+    klik baris tugasnya di panel kanan untuk membukanya.
+    """
     panel_text = ""
     detail_text = ""
     view_idx = card.get("viewIdx")
@@ -893,51 +897,55 @@ def _fetch_card_schedule(driver, card):
         file=sys.stderr,
     )
     try:
-        probe = driver.execute_script(
-            "return {seeAll: document.body.innerText.includes('See all scheduled tasks'), "
-            "modal: document.body.innerText.includes('Has not run yet')};"
-        )
-        print(f"[poll] probe setelah View: {probe}", file=sys.stderr)
-    except Exception:
-        pass
-    try:
-        # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
-        tagged = False
-        for _ in range(12):
+        # Modal mungkin sudah terbuka dari klik View.
+        for _ in range(4):
             try:
-                if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
-                    tagged = True
-                    break
+                detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
             except Exception:
-                pass
+                detail_text = ""
+            if detail_text:
+                break
             time.sleep(0.5)
-        if tagged:
-            row = driver.find_element(By.CSS_SELECTOR, "[data-relay-row='1']")
-            try:
-                driver.execute_script(
-                    "arguments[0].scrollIntoView({block: 'center'});", row
-                )
-                time.sleep(0.4)
-            except Exception:
-                pass
-            try:
-                row.click()
-            except Exception:
-                # Baris panel kadang tertutup elemen lain; klik JS sebagai fallback.
-                driver.execute_script("arguments[0].click();", row)
-            for _ in range(10):
-                time.sleep(0.5)
+        if not detail_text:
+            # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
+            tagged = False
+            for _ in range(12):
                 try:
-                    detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
+                    if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
+                        tagged = True
+                        break
                 except Exception:
-                    detail_text = ""
-                if detail_text:
-                    break
-            try:
-                driver.execute_script(CLOSE_MODAL_JS)
-            except Exception:
-                pass
-            time.sleep(0.6)
+                    pass
+                time.sleep(0.5)
+            if tagged:
+                row = driver.find_element(
+                    By.CSS_SELECTOR, "[data-relay-row='1']"
+                )
+                try:
+                    driver.execute_script(
+                        "arguments[0].scrollIntoView({block: 'center'});", row
+                    )
+                    time.sleep(0.4)
+                except Exception:
+                    pass
+                try:
+                    row.click()
+                except Exception:
+                    # Baris panel kadang tertutup elemen lain; klik JS fallback.
+                    driver.execute_script("arguments[0].click();", row)
+                for _ in range(10):
+                    time.sleep(0.5)
+                    try:
+                        detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
+                    except Exception:
+                        detail_text = ""
+                    if detail_text:
+                        break
+        try:
+            driver.execute_script(CLOSE_MODAL_JS)
+        except Exception:
+            pass
+        time.sleep(0.6)
     except Exception as exc:
         print(f"[poll] fetch detail gagal: {type(exc).__name__}", file=sys.stderr)
     if not detail_text:
@@ -957,7 +965,6 @@ def _fetch_card_schedule(driver, card):
         file=sys.stderr,
     )
     return panel_text, detail_text
-
 
 def poll_thread_cards(driver, thread_url):
     """Buka thread Muse dan kembalikan kartu pengingat terjadwal di dalamnya.
