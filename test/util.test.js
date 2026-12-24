@@ -22,6 +22,7 @@ const {
   normalizeNumber,
   isAnimatedWebp,
   parseReminderRequest,
+  parseScheduleTexts,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -497,4 +498,67 @@ test('getQuotedParticipant mengenali pengirim pesan yang di-quote', () => {
     null,
   );
   assert.equal(getQuotedParticipant(null), null);
+});
+
+test('parseScheduleTexts membaca panel/detail kartu terjadwal (UTC)', () => {
+  const now = Date.parse('2026-12-24T04:20:00Z');
+  // Relatif dari baris aktif panel.
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: 'Pengingat minum\nin 5 min\nOnce', scheduleDetail: '' },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T04:25:00Z'),
+  );
+  // Absolut dari detail mengalahkan relatif bila lebih awal.
+  assert.equal(
+    parseScheduleTexts(
+      {
+        schedulePanel: 'Pengingat minum\nin 9 min',
+        scheduleDetail: 'Pengingat minum\nOnce at Dec 24, 2026, 4:25 AM\nEnabled',
+      },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T04:25:00Z'),
+  );
+  // Tomorrow + different format tanggal.
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: '', scheduleDetail: 'Tomorrow at 7:00 AM\nEnabled' },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-25T07:00:00Z'),
+  );
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: '', scheduleDetail: '24 Dec 2026 11:30 AM' },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T11:30:00Z'),
+  );
+  // Harian pada jam tertentu.
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: 'Every day at 7:00 AM', scheduleDetail: '' },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T07:00:00Z'),
+  );
+  // Interval dari run terakhir di riwayat.
+  assert.equal(
+    parseScheduleTexts(
+      {
+        schedulePanel: '',
+        scheduleDetail:
+          'Claude Pro invite hunter tiap 5 menit\nEvery 5 minutes\nRun history\nSucceeded 4:18 AM',
+      },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T04:23:00Z'),
+  );
+  // Tidak ada info jadwal.
+  assert.equal(
+    parseScheduleTexts({ schedulePanel: 'Pengingat minum', scheduleDetail: '' }, now),
+    null,
+  );
 });

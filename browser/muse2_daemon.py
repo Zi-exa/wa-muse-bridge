@@ -748,41 +748,173 @@ for (const c of cands) {
 picked.sort((a, b) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1
 );
-const prose = [...document.querySelectorAll('[data-testid*="message" i], article, .prose, [class*="markdown"]')];
+const prose = [...document.querySelectorAll('[class*="markdown"], .prose, article')];
 const occ = {};
 const results = [];
+let viewIdx = 0;
 for (const card of picked) {
   const rawText = card.innerText || '';
   const lines = rawText.split(NL).map(x => x.trim()).filter(Boolean);
   const raw = lines.join(' ');
   const title = lines[0] || '';
   const desc = lines[2] || '';
-  let message = '';
+  let myViewIdx = null;
+  const viewLeaf = [...card.querySelectorAll('*')].filter(
+    e => e.children.length === 0 && (e.innerText || '').trim() === 'View scheduled task'
+  )[0];
+  if (viewLeaf) {
+    let p = viewLeaf;
+    let tagged = false;
+    for (let i = 0; i < 5 && p; i++, p = p.parentElement) {
+      if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button') {
+        p.setAttribute('data-relay-view', String(viewIdx));
+        tagged = true;
+        break;
+      }
+    }
+    if (!tagged) viewLeaf.setAttribute('data-relay-view', String(viewIdx));
+    myViewIdx = viewIdx;
+    viewIdx += 1;
+  }
+  let following = '';
+  for (const e of prose) {
+    if (!(card.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    if (!(e.offsetWidth || e.offsetHeight)) continue;
+    const t = (e.innerText || '').trim();
+    if (!t || t.includes('Scheduled task')) continue;
+    if (t === title || t === desc) continue;
+    following = t;
+    break;
+  }
+  let candidate = '';
   for (const line of lines) {
     if (line.startsWith('Mengirim pengingat:')) {
-      message = line.slice('Mengirim pengingat:'.length).trim();
-      const vi = message.indexOf('View scheduled task');
-      if (vi >= 0) message = message.slice(0, vi).trim();
+      candidate = line.slice('Mengirim pengingat:'.length).trim();
+      const vi = candidate.indexOf('View scheduled task');
+      if (vi >= 0) candidate = candidate.slice(0, vi).trim();
       break;
     }
   }
-  if (!message) {
-    for (const e of prose) {
-      if (!(card.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      if (!(e.offsetWidth || e.offsetHeight)) continue;
-      const t = (e.innerText || '').trim();
-      if (!t || t.includes('Scheduled task')) continue;
-      if (t === title || t === desc) continue;
-      message = t;
-      break;
-    }
+  let fired = false;
+  if (candidate) {
+    fired = Boolean(following);
+  } else if (following) {
+    candidate = following;
+    fired = true;
   }
-  if (!message) continue;
-  occ[message] = (occ[message] || 0) + 1;
-  results.push({message, occ: occ[message], title, raw: raw.slice(0, 300)});
+  const occKey = candidate || title;
+  occ[occKey] = (occ[occKey] || 0) + 1;
+  results.push({
+    message: fired ? candidate : '',
+    pendingMessage: fired ? '' : candidate,
+    pending: !fired,
+    occ: occ[occKey],
+    title,
+    desc,
+    viewIdx: myViewIdx,
+    raw: raw.slice(0, 300),
+  });
 }
 return results;
 """
+
+PANEL_TEXT_JS = """
+const w = window.innerWidth || 1280;
+const leaves = [...document.querySelectorAll('*')].filter(e => {
+  const r = e.getBoundingClientRect();
+  return e.children.length === 0 && r.left > w * 0.62 && (e.innerText || e.textContent || '').trim();
+});
+return leaves
+  .map(e => (e.innerText || e.textContent || '').trim())
+  .filter(Boolean)
+  .slice(0, 80)
+  .join(String.fromCharCode(10));
+"""
+
+ROW_TAG_JS = """
+const title = arguments[0] || '';
+if (!title) return false;
+const w = window.innerWidth || 1280;
+const leaves = [...document.querySelectorAll('*')].filter(e => {
+  const r = e.getBoundingClientRect();
+  const t = (e.innerText || '').trim();
+  return e.children.length === 0 && r.left > w * 0.62 && t && (t.startsWith(title) || title.startsWith(t));
+});
+if (!leaves.length) return false;
+let p = leaves[0];
+for (let i = 0; i < 6 && p; i++, p = p.parentElement) {
+  if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button' || p.tagName === 'LI') {
+    p.setAttribute('data-relay-row', '1');
+    return true;
+  }
+}
+leaves[0].setAttribute('data-relay-row', '1');
+return true;
+"""
+
+DETAIL_TEXT_JS = """
+const leaf = [...document.querySelectorAll('*')].filter(
+  e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
+)[0];
+let p = leaf;
+for (let i = 0; i < 7 && p; i++, p = p.parentElement) {
+  const t = p.innerText || '';
+  if (t.includes('Edit in chat') || t.includes('Run now')) return t.slice(0, 4000);
+  if (t.length > 4000) break;
+}
+return leaf && leaf.parentElement ? (leaf.parentElement.innerText || '').slice(0, 1000) : '';
+"""
+
+CLOSE_MODAL_JS = """
+const btns = [...document.querySelectorAll('button[aria-label="Close"], button[aria-label="close"]')]
+  .filter(b => b.offsetWidth || b.offsetHeight);
+for (const b of btns) {
+  const r = b.getBoundingClientRect();
+  if (r.top < 250 && r.left > 250) { b.click(); return true; }
+}
+document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+return false;
+"""
+
+_SCHEDULE_CACHE = {}
+
+
+def _fetch_card_schedule(driver, card):
+    """Klik 'View scheduled task' pada kartu, baca panel kanan + detailnya."""
+    panel_text = ""
+    detail_text = ""
+    view_idx = card.get("viewIdx")
+    if view_idx is None:
+        return panel_text, detail_text
+    try:
+        el = driver.find_element(
+            By.CSS_SELECTOR, f"[data-relay-view='{view_idx}']"
+        )
+        el.click()
+    except Exception:
+        return panel_text, detail_text
+    time.sleep(1.5)
+    try:
+        panel_text = driver.execute_script(PANEL_TEXT_JS) or ""
+    except Exception:
+        panel_text = ""
+    try:
+        if driver.execute_script(ROW_TAG_JS, card.get("title") or ""):
+            row = driver.find_element(By.CSS_SELECTOR, "[data-relay-row='1']")
+            row.click()
+            time.sleep(1.5)
+            try:
+                detail_text = driver.execute_script(DETAIL_TEXT_JS) or ""
+            except Exception:
+                detail_text = ""
+            try:
+                driver.execute_script(CLOSE_MODAL_JS)
+            except Exception:
+                pass
+            time.sleep(0.6)
+    except Exception:
+        pass
+    return panel_text, detail_text
 
 
 def poll_thread_cards(driver, thread_url):
@@ -790,7 +922,9 @@ def poll_thread_cards(driver, thread_url):
 
     Dipakai relay pengingat: bridge hanya memanggil ini saat browser idle
     (job polling antre seperti job biasa), lalu meneruskan isi kartu yang
-    belum pernah diteruskan ke WhatsApp.
+    belum pernah diteruskan ke WhatsApp. Kartu yang masih pending
+    (pesan belum muncul) dilengkapi data jadwal hasil klik
+    'View scheduled task' di kartunya.
     """
     driver.get(thread_url)
     # SPA muse.ai bisa lambat berpindah thread; composer dari thread
@@ -811,8 +945,27 @@ def poll_thread_cards(driver, thread_url):
     wait_box(driver, timeout=30)
     if page_error(driver):
         raise RuntimeError("halaman muse.ai error saat polling thread")
-    return driver.execute_script(SCHEDULED_CARDS_JS) or []
-
+    cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
+    for card in cards:
+        card["schedulePanel"] = ""
+        card["scheduleDetail"] = ""
+        if not card.get("pending"):
+            continue
+        cache_key = (
+            thread_url,
+            card.get("raw") or "",
+            card.get("pendingMessage") or "",
+        )
+        if cache_key in _SCHEDULE_CACHE:
+            panel_text, detail_text = _SCHEDULE_CACHE[cache_key]
+        else:
+            panel_text, detail_text = _fetch_card_schedule(driver, card)
+            _SCHEDULE_CACHE[cache_key] = (panel_text, detail_text)
+            while len(_SCHEDULE_CACHE) > 200:
+                _SCHEDULE_CACHE.pop(next(iter(_SCHEDULE_CACHE)))
+        card["schedulePanel"] = panel_text
+        card["scheduleDetail"] = detail_text
+    return cards
 
 def do_job(driver, job):
     src = Path(job["file"])

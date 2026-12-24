@@ -50,6 +50,7 @@ const {
   nextPauseBoundaryMs,
   isAnimatedWebp,
   parseReminderRequest,
+  parseScheduleTexts,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -1766,7 +1767,14 @@ async function fireRemindersRelayOnce() {
       const isDmJid = jid.endsWith('@s.whatsapp.net');
       if (!isAllowedGroup(jid) && !isDmJid) continue;
       if (isMuted(jid)) continue;
-      if (Date.now() - (relayLastPollAt.get(jid) || 0) < 45000) continue;
+      const watches = relaySeenStore
+        .listWatches()
+        .filter((w) => w.threadUrl === threadUrl);
+      const dueSoon = watches.some(
+        (w) => w.nextFireAt && w.nextFireAt <= Date.now() + 30000,
+      );
+      const throttleMs = dueSoon ? 8000 : 45000;
+      if (Date.now() - (relayLastPollAt.get(jid) || 0) < throttleMs) continue;
       relayLastPollAt.set(jid, Date.now());
       let res;
       try {
@@ -1775,25 +1783,79 @@ async function fireRemindersRelayOnce() {
         log(`relay pengingat: poll gagal jid=${jid}: ${err?.message || err}`);
         continue;
       }
-      for (const card of res.cards || []) {
-        if (!card.message) continue;
+      const forwardCard = async (message, occ) => {
         const fp = crypto
           .createHash('sha1')
-          .update(`${threadUrl}|${card.message}|${card.occ || 1}`)
+          .update(`${threadUrl}|${message}|${occ || 1}`)
           .digest('hex')
           .slice(0, 16);
         // Dedupe berjendela: kartu yang sama yang muncul lagi >12 jam
         // kemudian (pengingat berulang) diteruskan lagi.
         const seenAt = relaySeenStore.list()[fp];
         if (seenAt && Date.now() - Date.parse(seenAt) < 12 * 3600 * 1000) {
+          return false;
+        }
+        await sendWA(jid, { text: `⏰ Pengingat: ${message}` });
+        relaySeenStore.mark(fp);
+        log(
+          `relay pengingat terkirim jid=${jid} fp=${fp} msg=${message.slice(0, 60)}`,
+        );
+        return true;
+      };
+      for (const card of res.cards || []) {
+        const watchKey = crypto
+          .createHash('sha1')
+          .update(`${threadUrl}|${card.title || ''}|${card.desc || ''}`)
+          .digest('hex')
+          .slice(0, 16);
+        if (card.pending) {
+          const sched = parseScheduleTexts(card, Date.now());
+          const prevWatch = relaySeenStore.getWatch(watchKey);
+          const nextFireAt = sched?.nextFireAt || prevWatch?.nextFireAt || null;
+          relaySeenStore.setWatch(watchKey, {
+            threadUrl,
+            jid,
+            title: card.title || '',
+            desc: card.desc || '',
+            pendingMessage: card.pendingMessage || '',
+            nextFireAt,
+          });
+          if (!prevWatch || prevWatch.nextFireAt !== nextFireAt) {
+            log(
+              `watch pengingat pending jid=${jid} title=${(card.title || '').slice(0, 40)} ` +
+                `nextFire=${nextFireAt ? new Date(nextFireAt).toISOString() : '(tidak terbaca)'}`,
+            );
+          }
+          // Fallback: teks kartu sudah ada tapi bubble pesan tak kunjung
+          // muncul >3 menit setelah jadwalnya — kirim teks kartunya.
+          if (
+            card.pendingMessage &&
+            nextFireAt &&
+            Date.now() > nextFireAt + 180000
+          ) {
+            try {
+              if (await forwardCard(card.pendingMessage, card.occ)) {
+                log(
+                  `relay fallback jadwal jid=${jid} title=${(card.title || '').slice(0, 40)}`,
+                );
+              }
+              relaySeenStore.deleteWatch(watchKey);
+            } catch (err) {
+              log(
+                `relay fallback gagal jid=${jid}: ${err?.message || err}`,
+              );
+            }
+          }
+          continue;
+        }
+        if (!card.message) continue;
+        const watch = relaySeenStore.getWatch(watchKey);
+        if (watch?.nextFireAt && Date.now() < watch.nextFireAt - 120000) {
           continue;
         }
         try {
-          await sendWA(jid, { text: `⏰ Pengingat: ${card.message}` });
-          relaySeenStore.mark(fp);
-          log(
-            `relay pengingat terkirim jid=${jid} fp=${fp} msg=${card.message.slice(0, 60)}`,
-          );
+          await forwardCard(card.message, card.occ);
+          relaySeenStore.deleteWatch(watchKey);
         } catch (err) {
           log(
             `relay pengingat gagal kirim jid=${jid}: ${err?.message || err}`,
@@ -1812,7 +1874,7 @@ function startReminderRelay() {
     fireRemindersRelayOnce().catch((err) =>
       log('relay pengingat:', err?.message || String(err)),
     );
-  relayTimer = setInterval(tick, 30000);
+  relayTimer = setInterval(tick, 10000);
   relayTimer.unref?.();
   log('relay pengingat Muse->WA aktif');
 }

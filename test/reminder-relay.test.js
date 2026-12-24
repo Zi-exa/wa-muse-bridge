@@ -32,3 +32,33 @@ test('relay store kosong untuk file yang belum ada/rusak', () => {
   broken.mark('ABC123');
   assert.equal(broken.has('ABC123'), true);
 });
+
+test('relay store menyimpan watch jadwal kartu pending dan persisten', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reminder-relay-test-'));
+  const file = path.join(dir, 'reminder-relay.json');
+  const store = createRelayStore(file);
+  store.setWatch('WATCH1', {
+    threadUrl: 'https://muse.ai/thread/abc',
+    jid: '111@g.us',
+    title: 'Pengingat minum',
+    pendingMessage: '',
+    nextFireAt: 123456789,
+  });
+  const watch = store.getWatch('WATCH1');
+  assert.equal(watch.title, 'Pengingat minum');
+  assert.equal(watch.nextFireAt, 123456789);
+  assert.equal(watch.key, 'WATCH1');
+  assert.match(watch.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(store.listWatches().length, 1);
+
+  // Update parsial mempertahankan field lama.
+  store.setWatch('WATCH1', { nextFireAt: 999 });
+  assert.equal(store.getWatch('WATCH1').title, 'Pengingat minum');
+  assert.equal(store.getWatch('WATCH1').nextFireAt, 999);
+
+  const reopened = createRelayStore(file);
+  assert.equal(reopened.listWatches().length, 1);
+  assert.equal(reopened.deleteWatch('WATCH1'), true);
+  assert.equal(reopened.getWatch('WATCH1'), null);
+  assert.equal(reopened.deleteWatch('WATCH1'), false);
+});

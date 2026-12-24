@@ -212,8 +212,12 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   kartu “Mengirim pengingat: …” di thread; relay bot me-polling
   thread itu lewat daemon browser (job khusus, antre seperti job
   biasa) dan meneruskan isinya ke WhatsApp, dengan deduplikasi
-  persisten di `data/reminder-relay.json`. `/pengingat` di grup/DM
-  owner juga diteruskan ke Muse.
+  persisten di `data/reminder-relay.json`. Kartu yang masih pending
+  (baru dibuat, pesan belum muncul) dibaca jadwalnya dengan mengklik
+  tombol **View scheduled task** pada kartu di chat lalu membaca
+  panel/detailnya; jadwal itu disimpan sebagai watch dan relay
+  mempercepat polling thread tepat di sekitar waktu jatuhnya.
+  `/pengingat` di grup/DM owner juga diteruskan ke Muse.
 
 ## Skill yang terpasang
 
