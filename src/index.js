@@ -171,11 +171,30 @@ async function notifyPauseIfActive(job, boundaryMs) {
   job.lastPauseNoticeKey = boundaryMs;
   log(`[job ${job.jobId}] kirim pesan otomatis: koneksi WA pause sebentar`);
   try {
-    await sendWA(job.groupJid, { text: PAUSE_NOTICE_TEXT }, { quoted: job.msg });
+    const sent = await sendWA(job.groupJid, { text: PAUSE_NOTICE_TEXT }, {
+      quoted: job.msg,
+    });
+    if (sent?.key) {
+      job.pauseNoticeKeys = [...(job.pauseNoticeKeys || []), sent.key];
+    }
     return true;
   } catch (err) {
     log(`[job ${job.jobId}] gagal kirim pesan pause: ${err?.message || err}`);
     return false;
+  }
+}
+
+/** Hapus pesan notifikasi pause milik job ini setelah job selesai (best effort). */
+async function deletePauseNotices(job) {
+  const keys = job?.pauseNoticeKeys || [];
+  if (job) job.pauseNoticeKeys = [];
+  for (const key of keys) {
+    try {
+      await sendWA(job.groupJid, { delete: key });
+      log(`[job ${job.jobId}] pesan notifikasi pause dihapus`);
+    } catch (err) {
+      log(`gagal hapus pesan notifikasi pause: ${err?.message || err}`);
+    }
   }
 }
 
@@ -1013,6 +1032,7 @@ async function handleJob(s, msg, intent, text, opts = {}) {
     msg,
     startedAt: Date.now(),
     lastPauseNoticeKey: null,
+    pauseNoticeKeys: [],
   };
   activeJob = jobState;
   maybeNotifyPauseSoon(jobState);
@@ -1331,6 +1351,7 @@ async function handleJob(s, msg, intent, text, opts = {}) {
       { quoted: msg },
     ).catch(() => {});
   } finally {
+    await deletePauseNotices(jobState).catch(() => {});
     if (activeJob === jobState) activeJob = null;
   }
 }
