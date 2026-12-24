@@ -748,7 +748,7 @@ for (const c of cands) {
 picked.sort((a, b) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1
 );
-const prose = [...document.querySelectorAll('[class*="markdown"], .prose, article')];
+const prose = [...document.querySelectorAll('[data-testid*="message" i], [class*="markdown"], .prose, article')];
 const occ = {};
 const results = [];
 for (const card of picked) {
@@ -823,6 +823,57 @@ def inject_optimizations(driver):
         pass
 
 
+SCROLL_UP_JS = """
+const bubble = document.querySelector('[class*="markdown"], .prose, article');
+let el = bubble;
+while (el && el !== document.body) {
+  let handled = false;
+  try {
+    const cs = getComputedStyle(el);
+    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
+      handled = true;
+    }
+  } catch (e) { /* abaikan */ }
+  if (handled) break;
+  el = el.parentElement;
+}
+if (!el || el === document.body) return null;
+el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 0.85);
+return {top: el.scrollTop, max: el.scrollHeight - el.clientHeight};
+"""
+
+SCROLL_BOTTOM_JS = """
+const bubble = document.querySelector('[class*="markdown"], .prose, article');
+let el = bubble;
+while (el && el !== document.body) {
+  let handled = false;
+  try {
+    const cs = getComputedStyle(el);
+    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
+      handled = true;
+    }
+  } catch (e) { /* abaikan */ }
+  if (handled) break;
+  el = el.parentElement;
+}
+if (!el || el === document.body) return null;
+el.scrollTop = el.scrollHeight;
+return el.scrollTop;
+"""
+
+LAST_BUBBLES_JS = """
+const els = [...document.querySelectorAll('[data-testid*="message" i], [class*="markdown"], .prose, article')]
+  .filter(e => (e.offsetWidth || e.offsetHeight) > 0)
+  .map(e => (e.innerText || '').trim())
+  .filter(Boolean);
+const dedup = [];
+for (const t of els) {
+  if (!dedup.length || dedup[dedup.length - 1] !== t) dedup.push(t);
+}
+return dedup.slice(-3);
+"""
+
+
 def _scroll_harvest(driver):
     """Scroll thread ke atas bertahap agar kartu lama yang jauh
     ter-render virtualisasi, lalu kembali ke bawah."""
@@ -847,9 +898,8 @@ def poll_thread_cards(driver, thread_url, harvest=False):
 
     Dipakai relay pengingat: bridge hanya memanggil ini saat browser idle
     (job polling antre seperti job biasa), lalu meneruskan isi kartu yang
-    belum pernah diteruskan ke WhatsApp. Kartu yang masih pending
-    (pesan belum muncul) dilengkapi data jadwal hasil klik
-    'View scheduled task' di kartunya. Bila harvest=True (watch jatuh
+    belum pernah diteruskan ke WhatsApp. Jadwal kartu pending dibaca
+    dari balasan konfirmasi Muse di chat. Bila harvest=True (watch jatuh
     tempo), thread di-scroll ke atas dulu agar kartu jauh yang sudah
     tertimpa chat ikut ter-render.
     """
@@ -879,7 +929,7 @@ def poll_thread_cards(driver, thread_url, harvest=False):
     for _ in range(28):
         try:
             n_bubbles = driver.execute_script(
-                "return [...document.querySelectorAll('[class*=markdown], .prose, article')]"
+                "return [...document.querySelectorAll('[data-testid*=message], [class*=markdown], .prose, article')]"
                 ".filter(e => (e.offsetWidth || e.offsetHeight) > 0 && (e.innerText || '').trim()).length;"
             ) or 0
         except Exception:
