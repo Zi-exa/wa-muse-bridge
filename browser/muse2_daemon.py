@@ -873,6 +873,18 @@ def poll_thread_cards(driver, thread_url, harvest=False):
     if page_error(driver):
         raise RuntimeError("halaman muse.ai error saat polling thread")
     inject_optimizations(driver)
+    # Kotak pesan muncul sebelum bubble chat selesai dirender; tunggu
+    # sampai bubble-nya ada supaya ekstraksi tidak membaca halaman kosong.
+    for _ in range(28):
+        try:
+            n_bubbles = driver.execute_script(
+                "return document.querySelectorAll('[class*=markdown], .prose, article').length;"
+            ) or 0
+        except Exception:
+            n_bubbles = 0
+        if n_bubbles > 0:
+            break
+        time.sleep(0.25)
     if harvest:
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
