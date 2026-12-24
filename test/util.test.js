@@ -9,6 +9,7 @@ const {
   unwrapMessage,
   getQuotedMessage,
   getQuotedParticipant,
+  getQuotedStanzaId,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,
@@ -488,6 +489,9 @@ test('getQuotedParticipant mengenali pengirim pesan yang di-quote', () => {
     getQuotedParticipant(ephemeralReply),
     '6285600618255@s.whatsapp.net',
   );
+  assert.equal(getQuotedStanzaId(replyText), 'ABC123');
+  assert.equal(getQuotedStanzaId(replyImage), null);
+  assert.equal(getQuotedStanzaId({ conversation: 'halo' }), null);
 
   // Bukan balasan: teks biasa dan contextInfo tanpa participant.
   assert.equal(getQuotedParticipant({ conversation: 'halo' }), null);

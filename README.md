@@ -180,7 +180,8 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   - Perintah lewat quote pesan orang lain juga wajib mention, misalnya
     `@lekto ubah jadi tabel` sambil me-quote file — sumbernya isi
     yang di-quote, bukan file lain di grup. Membalas pesan bot sendiri
-    tidak perlu mention.
+    tidak perlu mention. Untuk menghapus pesan bot, quote pesan bot
+    itu lalu tulis `hapus pesan ini`.
 - Ringkasan dibalas sebagai teks di grup. Kalimat proses Muse di awal
   ringkasan (mis. "Saya akan membaca file...", "Saya baca file...",
   "Meringkas file terlampir...") dibuang otomatis; yang dikirim langsung

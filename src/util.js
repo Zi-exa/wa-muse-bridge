@@ -219,6 +219,11 @@ function getQuotedParticipant(message) {
   return contextInfoFromMessage(message)?.participant || null;
 }
 
+/** stanzaId pesan yang di-quote (kunci hapus pesan), atau null. */
+function getQuotedStanzaId(message) {
+  return contextInfoFromMessage(message)?.stanzaId || null;
+}
+
 /** Daftar JID yang di-mention di pesan (termasuk pada caption media). */
 function getMentionedJids(message) {
   const jids = contextInfoFromMessage(message)?.mentionedJid;
@@ -829,6 +834,7 @@ module.exports = {
   unwrapMessage,
   getQuotedMessage,
   getQuotedParticipant,
+  getQuotedStanzaId,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,

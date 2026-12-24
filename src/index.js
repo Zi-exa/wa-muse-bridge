@@ -43,6 +43,7 @@ const {
   unwrapMessage,
   getQuotedMessage,
   getQuotedParticipant,
+  getQuotedStanzaId,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,
@@ -1669,6 +1670,50 @@ async function handleMessages(s, messages, upsertType = 'notify') {
     // ke Muse sebagai prompt biasa (job di bawah) agar Muse yang membuat
     // jadwalnya di thread grup ini. Saat pengingatnya tiba di Muse,
     // relay Muse->WA di bawah yang meneruskannya ke grup ini.
+
+    // Hapus pesan bot sendiri via quote: quote pesan Lekto lalu tulis
+    // "hapus pesan ini" (tag tidak wajib karena balasan ke pesan bot
+    // sudah dihitung panggilan).
+    if (/^hapus pesan ini\b/i.test(instruction.trim())) {
+      const quotedFrom = getQuotedParticipant(msg.message);
+      const stanzaId = getQuotedStanzaId(msg.message);
+      if (
+        quotedFrom &&
+        stanzaId &&
+        myIdentities().includes(digitsOnly(quotedFrom))
+      ) {
+        try {
+          await sendWA(groupJid, {
+            delete: {
+              remoteJid: groupJid,
+              fromMe: true,
+              id: stanzaId,
+              participant: quotedFrom,
+            },
+          });
+          log(`pesan bot dihapus via quote jid=${groupJid} id=${stanzaId}`);
+          await sendReaction(s, msg, '🗑️').catch(() => {});
+        } catch (err) {
+          log(`gagal hapus pesan via quote: ${err?.message || err}`);
+          await sendWA(
+            groupJid,
+            { text: '❌ Gagal menghapus pesan itu.' },
+            { quoted: msg },
+          ).catch(() => {});
+        }
+      } else {
+        await sendWA(
+          groupJid,
+          {
+            text:
+              'Perintah hapus hanya bisa untuk pesan Lekto sendiri: ' +
+              'quote pesan Lekto lalu tulis "hapus pesan ini".',
+          },
+          { quoted: msg },
+        ).catch(() => {});
+      }
+      continue;
+    }
 
     // Dipanggil tanpa perintah ("@lekto" / "lekto?") -> perkenalan terpisah
     // dari panduan pemakaian.
