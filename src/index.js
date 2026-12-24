@@ -1315,6 +1315,7 @@ async function handleJob(s, msg, intent, text, opts = {}) {
     }
 
     await sendReaction(s, msg, '✅');
+    lastJobDoneAtByJid.set(groupJid, Date.now());
     log(`[job ${jobId}] selesai`);
   } catch (err) {
     log(`[job ${jobId}] gagal:`, err?.message || String(err));
@@ -1755,6 +1756,7 @@ function scheduleReconnect(delayMs = 5000) {
 let relayTimer = null;
 let relayTickRunning = false;
 const relayLastPollAt = new Map();
+const lastJobDoneAtByJid = new Map();
 
 async function fireRemindersRelayOnce() {
   if (relayTickRunning) return;
@@ -1778,7 +1780,7 @@ async function fireRemindersRelayOnce() {
       relayLastPollAt.set(jid, Date.now());
       let res;
       try {
-        res = await pollThreadCards(threadUrl);
+        res = await pollThreadCards(threadUrl, { harvest: dueSoon });
       } catch (err) {
         log(`relay pengingat: poll gagal jid=${jid}: ${err?.message || err}`);
         continue;
@@ -1872,6 +1874,40 @@ async function fireRemindersRelayOnce() {
             `relay pengingat gagal kirim jid=${jid}: ${err?.message || err}`,
           );
         }
+      }
+      // Fallback bubble terbaru: watch sudah lewat >3 menit dari jadwalnya,
+      // bubble terbawah berubah sejak baseline, dan tidak ada job selesai
+      // baru-baru ini di grup ini (agar balasan job biasa tidak ikut
+      // diteruskan) — bubble itu hampir pasti pesan pengiriman terjadwal
+      // yang card-nya sudah jauh tertimpa chat.
+      const bottomBubble = (res.lastBubbles || []).slice(-1)[0] || '';
+      for (const watch of watches) {
+        const liveWatch = relaySeenStore.getWatch(watch.key);
+        if (!liveWatch || !bottomBubble) continue;
+        if (bottomBubble === liveWatch.lastBubble) continue;
+        const overdue =
+          liveWatch.nextFireAt && Date.now() > liveWatch.nextFireAt + 180000;
+        if (!overdue) {
+          relaySeenStore.setWatch(watch.key, { lastBubble: bottomBubble });
+          continue;
+        }
+        if (Date.now() - (lastJobDoneAtByJid.get(jid) || 0) <= 180000) {
+          continue;
+        }
+        try {
+          const sent = await forwardCard(bottomBubble, 1);
+          if (sent) {
+            log(
+              `relay fallback bubble jid=${jid} title=${(liveWatch.title || '').slice(0, 40)}`,
+            );
+          }
+          relaySeenStore.deleteWatch(watch.key);
+        } catch (err) {
+          log(
+            `relay fallback bubble gagal jid=${jid}: ${err?.message || err}`,
+          );
+        }
+        break;
       }
     }
   } finally {

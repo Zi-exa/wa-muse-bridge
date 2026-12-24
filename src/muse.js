@@ -523,7 +523,7 @@ async function runJob({
  * Timeout polling tidak membunuh daemon; hasil yang datang belakangan
  * dengan id tak dikenal diabaikan handler stdout.
  */
-function pollThreadCards(threadUrl) {
+function pollThreadCards(threadUrl, { harvest = false } = {}) {
   const jobId = `poll-${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2, 8)}`;
@@ -548,7 +548,11 @@ function pollThreadCards(threadUrl) {
         });
         try {
           daemon.child.stdin.write(
-            JSON.stringify({ id: jobId, poll_thread: threadUrl }) + '\n',
+            JSON.stringify({
+              id: jobId,
+              poll_thread: threadUrl,
+              harvest: Boolean(harvest),
+            }) + '\n',
           );
         } catch (err) {
           clearTimeout(timer);

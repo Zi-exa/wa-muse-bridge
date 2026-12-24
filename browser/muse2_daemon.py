@@ -961,14 +961,86 @@ def _fetch_card_schedule(driver, card):
     )
     return panel_text, detail_text
 
-def poll_thread_cards(driver, thread_url):
+SCROLL_UP_JS = """
+const bubble = document.querySelector('[class*="markdown"], .prose, article');
+let el = bubble;
+while (el && el !== document.body) {
+  let handled = false;
+  try {
+    const cs = getComputedStyle(el);
+    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
+      handled = true;
+    }
+  } catch (e) { /* abaikan */ }
+  if (handled) break;
+  el = el.parentElement;
+}
+if (!el || el === document.body) return null;
+el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 0.85);
+return {top: el.scrollTop, max: el.scrollHeight - el.clientHeight};
+"""
+
+SCROLL_BOTTOM_JS = """
+const bubble = document.querySelector('[class*="markdown"], .prose, article');
+let el = bubble;
+while (el && el !== document.body) {
+  let handled = false;
+  try {
+    const cs = getComputedStyle(el);
+    if (el.scrollHeight > el.clientHeight + 50 && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
+      handled = true;
+    }
+  } catch (e) { /* abaikan */ }
+  if (handled) break;
+  el = el.parentElement;
+}
+if (!el || el === document.body) return null;
+el.scrollTop = el.scrollHeight;
+return el.scrollTop;
+"""
+
+LAST_BUBBLES_JS = """
+const els = [...document.querySelectorAll('[class*="markdown"], .prose, article')]
+  .filter(e => (e.offsetWidth || e.offsetHeight) > 0)
+  .map(e => (e.innerText || '').trim())
+  .filter(Boolean);
+const dedup = [];
+for (const t of els) {
+  if (!dedup.length || dedup[dedup.length - 1] !== t) dedup.push(t);
+}
+return dedup.slice(-3);
+"""
+
+
+def _scroll_harvest(driver):
+    """Scroll thread ke atas bertahap agar kartu lama yang jauh
+    ter-render virtualisasi, lalu kembali ke bawah."""
+    for _ in range(28):
+        try:
+            pos = driver.execute_script(SCROLL_UP_JS)
+        except Exception:
+            return
+        if not pos or pos.get("top", 1) <= 0:
+            break
+        time.sleep(0.45)
+    time.sleep(0.8)
+    try:
+        driver.execute_script(SCROLL_BOTTOM_JS)
+    except Exception:
+        pass
+    time.sleep(0.8)
+
+
+def poll_thread_cards(driver, thread_url, harvest=False):
     """Buka thread Muse dan kembalikan kartu pengingat terjadwal di dalamnya.
 
     Dipakai relay pengingat: bridge hanya memanggil ini saat browser idle
     (job polling antre seperti job biasa), lalu meneruskan isi kartu yang
     belum pernah diteruskan ke WhatsApp. Kartu yang masih pending
     (pesan belum muncul) dilengkapi data jadwal hasil klik
-    'View scheduled task' di kartunya.
+    'View scheduled task' di kartunya. Bila harvest=True (watch jatuh
+    tempo), thread di-scroll ke atas dulu agar kartu jauh yang sudah
+    tertimpa chat ikut ter-render.
     """
     driver.get(thread_url)
     # SPA muse.ai bisa lambat berpindah thread; composer dari thread
@@ -989,6 +1061,8 @@ def poll_thread_cards(driver, thread_url):
     wait_box(driver, timeout=30)
     if page_error(driver):
         raise RuntimeError("halaman muse.ai error saat polling thread")
+    if harvest:
+        _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
     for card in cards:
         card["schedulePanel"] = ""
@@ -1011,7 +1085,12 @@ def poll_thread_cards(driver, thread_url):
                     _SCHEDULE_CACHE.pop(next(iter(_SCHEDULE_CACHE)))
         card["schedulePanel"] = panel_text
         card["scheduleDetail"] = detail_text
-    return cards
+    last_bubbles = []
+    try:
+        last_bubbles = driver.execute_script(LAST_BUBBLES_JS) or []
+    except Exception:
+        last_bubbles = []
+    return {"cards": cards, "lastBubbles": last_bubbles}
 
 def do_job(driver, job):
     src = Path(job["file"])
@@ -1247,12 +1326,17 @@ def main() -> int:
                     holder["driver"] = driver
                     print("[browser] browser dibuka ulang untuk job", file=sys.stderr)
                 if job.get("poll_thread"):
-                    cards = poll_thread_cards(driver, job["poll_thread"])
+                    polled = poll_thread_cards(
+                        driver,
+                        job["poll_thread"],
+                        harvest=bool(job.get("harvest")),
+                    )
                     result = {
                         "id": job_id,
                         "status": "OK",
                         "thread_url": job["poll_thread"],
-                        "cards": cards,
+                        "cards": polled.get("cards", []),
+                        "lastBubbles": polled.get("lastBubbles", []),
                     }
                 else:
                     result = do_job(driver, job)
