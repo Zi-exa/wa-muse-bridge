@@ -381,7 +381,7 @@ function shutdownBrowser() {
   }
 }
 
-function runBrowserWorker({ jobId, promptAbs, sourceAbs, outputAbs, attach = true, threadUrl = '' }) {
+function runBrowserWorker({ jobId, promptAbs, sourceAbs, outputAbs, attach = true, threadUrl = '', groupJid = '' }) {
   return ensureBrowserDaemon().then(
     (daemon) =>
       new Promise((resolve, reject) => {
@@ -413,6 +413,7 @@ function runBrowserWorker({ jobId, promptAbs, sourceAbs, outputAbs, attach = tru
           id: jobId,
           attach,
           thread_url: threadUrl,
+          group_jid: groupJid || '',
           file: sourceAbs,
           prompt_file: promptAbs,
           output: outputAbs,
@@ -478,6 +479,7 @@ async function runJob({
       outputAbs,
       attach: !(intent === 'chat' && sourceKind === 'text'),
       threadUrl,
+      groupJid: groupJid || '',
     });
     // Jangan timpa sesi bila ada /new selama job ini berjalan.
     if (

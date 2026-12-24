@@ -84,7 +84,8 @@ Aturan mode browser:
 - Pekerjaan antre oleh bridge, lalu dikerjakan paralel oleh daemon
   browser multi-tab (default 5 job bersamaan, `MUSE_PARALLEL_TABS`);
   tab relay polling terpisah. Di dalam satu grup (satu thread Muse)
-  job tetap berurutan karena satu percakapan.
+  job tetap berurutan — dikunci satu job per thread dalam satu waktu,
+  job grup lain di belakangnya tidak terblokir karenanya.
 - Sesi muse.ai di profile itu yang dipakai; kalau sesi berakhir
   (logout/captcha), job akan gagal dan perlu login ulang manual
   di profile tersebut.

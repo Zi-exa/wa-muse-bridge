@@ -1539,6 +1539,24 @@ def main() -> int:
     def _assign_jobs():
         nonlocal last_activity
         while job_queue and len(active) < max_parallel:
+            # Kunci per thread: satu job per thread Muse dalam satu waktu.
+            # Job yang thread-nya sedang jalan dilewati (grup lain di
+            # belakangnya tetap bisa mengambil slot tab).
+            active_keys = {st.get("lock_key") for st in active.values()}
+            pick_idx = None
+            pick_key = None
+            for idx, candidate in enumerate(job_queue):
+                key = (
+                    candidate.get("group_jid")
+                    or candidate.get("thread_url")
+                    or "new"
+                )
+                if key not in active_keys:
+                    pick_idx = idx
+                    pick_key = key
+                    break
+            if pick_idx is None:
+                break
             handle = next((h for h in job_tabs if h not in active), None)
             if handle is None:
                 if len(job_tabs) >= max_parallel:
@@ -1547,7 +1565,7 @@ def main() -> int:
                     handle = _new_tab()
                 except Exception:
                     break
-            job = job_queue.pop(0)
+            job = job_queue.pop(pick_idx)
             try:
                 prompt_text = Path(job["prompt_file"]).read_text(encoding="utf-8")
                 src = Path(job["file"])
@@ -1566,6 +1584,7 @@ def main() -> int:
             ]
             active[handle] = {
                 "handle": handle,
+                "lock_key": pick_key,
                 "job": job,
                 "src": src,
                 "prompt_text": prompt_text,
