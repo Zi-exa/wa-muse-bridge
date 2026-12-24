@@ -773,7 +773,21 @@ def poll_thread_cards(driver, thread_url):
     belum pernah diteruskan ke WhatsApp.
     """
     driver.get(thread_url)
-    time.sleep(2)
+    # SPA muse.ai bisa lambat berpindah thread; composer dari thread
+    # sebelumnya sudah ada sehingga wait_box saja tidak cukup. Tunggu
+    # URL benar-benar thread tujuan, dan gagalkan polling bila tidak
+    # tercapai — jangan pernah membaca kartu dari halaman yang salah.
+    m = re.search(r"/thread/([0-9a-fA-F-]{36})", thread_url or "")
+    if m:
+        tid = m.group(1)
+        for _ in range(40):
+            if tid in (driver.current_url or ""):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("URL thread tujuan tidak tercapai saat polling")
+    else:
+        time.sleep(2)
     wait_box(driver, timeout=30)
     if page_error(driver):
         raise RuntimeError("halaman muse.ai error saat polling thread")
