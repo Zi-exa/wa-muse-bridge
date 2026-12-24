@@ -42,6 +42,7 @@ const {
   stripBotAddress,
   unwrapMessage,
   getQuotedMessage,
+  getQuotedParticipant,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,
@@ -914,6 +915,12 @@ function isBotCalled(msg, text) {
   if (mine.length && mentioned.some((j) => mine.includes(digitsOnly(j)))) {
     return true;
   }
+  // Pengecualian: membalas/quote pesan bot sendiri dihitung sebagai
+  // panggilan, tanpa perlu tag. Quote pesan orang lain tidak termasuk.
+  const quotedFrom = getQuotedParticipant(msg.message);
+  if (quotedFrom && mine.length && mine.includes(digitsOnly(quotedFrom))) {
+    return true;
+  }
   const prefixRe = new RegExp(`^@?${escapeRegExp(config.botName)}\\b`, 'i');
   return prefixRe.test(text.trim());
 }
@@ -1676,6 +1683,7 @@ async function handleMessages(s, messages, upsertType = 'notify') {
           '• Quote file/pesan, lalu @lekto <perintah> → ringkas, humanisasi, ubah format',
           '• @lekto buatkan gambar ... → buat gambar',
           '• @lekto ingatkan saya besok jam 7 <isi> → pengingat (tiap hari/tiap senin juga bisa)',
+          '• Balas/quote pesan Lekto langsung juga bisa, tanpa tag',
           '',
           'Perintah: /help /status /skills /skill /id /new /diam /aktif /pengingat',
         ].join('\n'),
@@ -1684,8 +1692,9 @@ async function handleMessages(s, messages, upsertType = 'notify') {
     }
 
     if (!intent) {
-      // Perintah umum: wajib mention/sapa bot (sudah dicek di atas).
-      // Quote hanya menentukan sumber file/teks, bukan pemicu.
+      // Perintah umum: wajib mention/sapa bot atau balas pesan bot
+      // (sudah dicek di atas). Quote pesan orang lain hanya menentukan
+      // sumber file/teks, bukan pemicu.
       intent = 'chat';
     }
 

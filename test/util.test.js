@@ -8,6 +8,7 @@ const {
   stripBotAddress,
   unwrapMessage,
   getQuotedMessage,
+  getQuotedParticipant,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,
@@ -450,4 +451,50 @@ test('parseReminderRequest membaca daftar dan batalkan pengingat', () => {
     parseReminderRequest('hapus pengingat', now).error,
     /Sebutkan ID/,
   );
+});
+
+test('getQuotedParticipant mengenali pengirim pesan yang di-quote', () => {
+  const replyText = {
+    extendedTextMessage: {
+      text: 'ingatkan saya besok jam 7 juga',
+      contextInfo: {
+        stanzaId: 'ABC123',
+        participant: '6285600618255@s.whatsapp.net',
+        quotedMessage: { conversation: 'pesan bot' },
+      },
+    },
+  };
+  assert.equal(
+    getQuotedParticipant(replyText),
+    '6285600618255@s.whatsapp.net',
+  );
+
+  const replyImage = {
+    imageMessage: {
+      caption: 'jelaskan ini',
+      contextInfo: {
+        participant: '36082137735409@lid',
+        quotedMessage: { imageMessage: {} },
+      },
+    },
+  };
+  assert.equal(getQuotedParticipant(replyImage), '36082137735409@lid');
+
+  const ephemeralReply = {
+    ephemeralMessage: { message: replyText },
+  };
+  assert.equal(
+    getQuotedParticipant(ephemeralReply),
+    '6285600618255@s.whatsapp.net',
+  );
+
+  // Bukan balasan: teks biasa dan contextInfo tanpa participant.
+  assert.equal(getQuotedParticipant({ conversation: 'halo' }), null);
+  assert.equal(
+    getQuotedParticipant({
+      extendedTextMessage: { text: 'halo', contextInfo: { stanzaId: 'X' } },
+    }),
+    null,
+  );
+  assert.equal(getQuotedParticipant(null), null);
 });

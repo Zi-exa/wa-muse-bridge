@@ -170,14 +170,17 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
 - Tanpa file juga bisa:
   - Quote pesan **teks**, lalu `@lekto tolong simpulkan ini` atau
     `@lekto buat lebih humanis` — teks yang di-quote jadi sumbernya.
-  - Quote tanpa mention `@lekto` diabaikan (quote bukan pemicu).
+  - Quote tanpa mention `@lekto` diabaikan (quote bukan pemicu) —
+    kecuali quote/balasan ke **pesan bot sendiri**, yang dihitung
+    sebagai panggilan tanpa perlu tag.
   - Tulis teksnya langsung setelah perintah, misalnya
     `lekto, buat lebih humanis: <teks>` atau `@lekto simpulkan: <teks>`.
   - Pertanyaan umum tanpa file: mention bot lalu tulis pertanyaannya,
     misalnya `@lekto apa itu fotosintesis?` — bot menjawab sebagai chat biasa.
-  - Perintah lewat quote juga wajib mention, misalnya
+  - Perintah lewat quote pesan orang lain juga wajib mention, misalnya
     `@lekto ubah jadi tabel` sambil me-quote file — sumbernya isi
-    yang di-quote, bukan file lain di grup.
+    yang di-quote, bukan file lain di grup. Membalas pesan bot sendiri
+    tidak perlu mention.
 - Ringkasan dibalas sebagai teks di grup. Kalimat proses Muse di awal
   ringkasan (mis. "Saya akan membaca file...", "Saya baca file...",
   "Meringkas file terlampir...") dibuang otomatis; yang dikirim langsung

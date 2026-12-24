@@ -214,6 +214,11 @@ function getQuotedMessage(message) {
   return quoted ? unwrapMessage(quoted) : null;
 }
 
+/** JID pengirim pesan yang di-quote, atau null bila bukan balasan/quote. */
+function getQuotedParticipant(message) {
+  return contextInfoFromMessage(message)?.participant || null;
+}
+
 /** Daftar JID yang di-mention di pesan (termasuk pada caption media). */
 function getMentionedJids(message) {
   const jids = contextInfoFromMessage(message)?.mentionedJid;
@@ -668,6 +673,7 @@ module.exports = {
   stripBotAddress,
   unwrapMessage,
   getQuotedMessage,
+  getQuotedParticipant,
   getMentionedJids,
   messageTimestampSeconds,
   isStaleMessage,
