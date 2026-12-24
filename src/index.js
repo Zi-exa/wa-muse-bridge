@@ -1917,39 +1917,48 @@ async function fireRemindersRelayOnce() {
           );
         }
       }
-      // Fallback bubble terbaru: watch sudah lewat >3 menit dari jadwalnya,
-      // bubble terbawah berubah sejak baseline, dan tidak ada job selesai
-      // baru-baru ini di grup ini (agar balasan job biasa tidak ikut
-      // diteruskan) — bubble itu hampir pasti pesan pengiriman terjadwal
-      // yang card-nya sudah jauh tertimpa chat.
+      // Fallback bubble terbaru: sebagian pengingat Muse muncul hanya
+      // sebagai bubble pesan baru di chat (tanpa card). Bila bubble
+      // terbawah berubah sejak baseline, bunyinya seperti pengiriman
+      // pengingat, dan tidak ada job selesai baru-baru ini di grup ini
+      // (agar balasan job biasa tidak ikut diteruskan) — teruskan bubble
+      // itu sebagai pengingatnya.
       const bottomBubble = (res.lastBubbles || []).slice(-1)[0] || '';
-      for (const watch of watches) {
-        const liveWatch = relaySeenStore.getWatch(watch.key);
-        if (!liveWatch || !bottomBubble) continue;
-        if (bottomBubble === liveWatch.lastBubble) continue;
-        const overdue =
-          liveWatch.nextFireAt && Date.now() > liveWatch.nextFireAt + 180000;
-        if (!overdue) {
-          relaySeenStore.setWatch(watch.key, { lastBubble: bottomBubble });
-          continue;
-        }
-        if (Date.now() - (lastJobDoneAtByJid.get(jid) || 0) <= 180000) {
-          continue;
-        }
-        try {
-          const sent = await forwardCard(bottomBubble, 1);
-          if (sent) {
+      if (bottomBubble) {
+        const prevBottom =
+          relaySeenStore.getThreadState(threadUrl)?.lastBubble || '';
+        const looksLikeReminder =
+          /^(pengingat|waktunya)\b/i.test(bottomBubble) &&
+          bottomBubble.length < 160;
+        const jobRecent =
+          Date.now() - (lastJobDoneAtByJid.get(jid) || 0) <= 180000;
+        if (
+          looksLikeReminder &&
+          bottomBubble !== prevBottom &&
+          !jobRecent
+        ) {
+          try {
+            const sent = await forwardCard(bottomBubble, 1);
+            if (sent) {
+              log(
+                `relay fallback bubble jid=${jid} msg=${bottomBubble.slice(0, 60)}`,
+              );
+            }
+            for (const watch of watches) {
+              relaySeenStore.deleteWatch(watch.key);
+            }
+          } catch (err) {
             log(
-              `relay fallback bubble jid=${jid} title=${(liveWatch.title || '').slice(0, 40)}`,
+              `relay fallback bubble gagal jid=${jid}: ${err?.message || err}`,
             );
           }
-          relaySeenStore.deleteWatch(watch.key);
-        } catch (err) {
-          log(
-            `relay fallback bubble gagal jid=${jid}: ${err?.message || err}`,
-          );
         }
-        break;
+        if (bottomBubble !== prevBottom) {
+          relaySeenStore.setThreadState(threadUrl, {
+            jid,
+            lastBubble: bottomBubble,
+          });
+        }
       }
     }
   } finally {

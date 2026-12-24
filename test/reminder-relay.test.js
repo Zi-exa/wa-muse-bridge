@@ -62,3 +62,19 @@ test('relay store menyimpan watch jadwal kartu pending dan persisten', () => {
   assert.equal(reopened.getWatch('WATCH1'), null);
   assert.equal(reopened.deleteWatch('WATCH1'), false);
 });
+
+test('relay store menyimpan baseline bubble terakhir per thread', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reminder-relay-test-'));
+  const file = path.join(dir, 'reminder-relay.json');
+  const store = createRelayStore(file);
+  const thread = 'https://muse.ai/thread/abc';
+  assert.equal(store.getThreadState(thread), null);
+  store.setThreadState(thread, { jid: '111@g.us', lastBubble: 'Pengingat: x' });
+  assert.equal(store.getThreadState(thread).lastBubble, 'Pengingat: x');
+  store.setThreadState(thread, { lastBubble: 'Pengingat: y' });
+  assert.equal(store.getThreadState(thread).jid, '111@g.us');
+  assert.equal(store.getThreadState(thread).lastBubble, 'Pengingat: y');
+
+  const reopened = createRelayStore(file);
+  assert.equal(reopened.getThreadState(thread).lastBubble, 'Pengingat: y');
+});

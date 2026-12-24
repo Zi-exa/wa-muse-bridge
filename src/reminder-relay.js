@@ -7,10 +7,12 @@ const { config } = require('./config');
 /**
  * Store relay pengingat Muse -> WhatsApp (data/reminder-relay.json):
  * - seen: fingerprint kartu yang sudah diteruskan ke WA (dedupe).
- * - watches: jadwal kartu pending yang dibaca dari panel/detail
- *   "View scheduled task" ({key, threadUrl, jid, title, desc,
- *   pendingMessage, nextFireAt, updatedAt}) supaya relay bisa
- *   memeriksa Muse tepat di sekitar waktu jatuhnya.
+ * - watches: jadwal kartu pending yang dibaca dari balasan konfirmasi
+ *   Muse di chat ({key, threadUrl, jid, title, desc, pendingMessage,
+ *   nextFireAt, updatedAt}) supaya relay bisa memeriksa Muse tepat di
+ *   sekitar waktu jatuhnya.
+ * - threadState: bubble terbawah terakhir per thread ({lastBubble}),
+ *   baseline untuk mendeteksi bubble pengiriman baru.
  */
 function createRelayStore(
   file = path.join(config.root, 'data', 'reminder-relay.json'),
@@ -25,9 +27,13 @@ function createRelayStore(
           data.watches && typeof data.watches === 'object'
             ? data.watches
             : {},
+        threadState:
+          data.threadState && typeof data.threadState === 'object'
+            ? data.threadState
+            : {},
       };
     } catch {
-      return { seen: {}, watches: {} };
+      return { seen: {}, watches: {}, threadState: {} };
     }
   }
 
@@ -74,6 +80,18 @@ function createRelayStore(
       delete state.watches[key];
       saveState(state);
       return true;
+    },
+    getThreadState(threadUrl) {
+      return loadState().threadState[threadUrl] || null;
+    },
+    setThreadState(threadUrl, value) {
+      const state = loadState();
+      state.threadState[threadUrl] = {
+        ...(state.threadState[threadUrl] || {}),
+        ...value,
+      };
+      saveState(state);
+      return state.threadState[threadUrl];
     },
   };
 }
