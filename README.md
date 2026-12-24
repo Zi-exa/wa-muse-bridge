@@ -199,14 +199,19 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   lebarnya ≥900px disertai salinan dokumen resolusi penuh agar tidak
   terkompresi server WhatsApp. WebP animasi dikirim sebagai dokumen
   asli supaya animasinya utuh.
-- Pengingat terjadwal di bot sendiri (bukan fitur jadwal Muse):
-  mention `@lekto ingatkan saya besok jam 7 <isi>`,
+- Pengingat terjadwal lewat Muse (relay Muse → WhatsApp): mention
+  `@lekto ingatkan saya besok jam 7 <isi>`,
   `... dalam 30 menit <isi>`, `... tiap hari jam 6 <isi>`, atau
-  `... tiap senin jam 8 <isi>` (semua waktu WIB). Pengingat tersimpan
-  persisten (`data/reminders.json`) dan dikirim bot ke chat asalnya
-  saat jatuh tempo — termasuk yang lewat saat pause siklus sandbox.
-  `/pengingat` untuk daftar di chat ini, `/pengingat hapus <ID>`
-  untuk membatalkan (hanya pembuat/owner). Di DM berlaku untuk owner.
+  `... tiap senin jam 8 <isi>` diteruskan ke Muse sebagai prompt di
+  thread Muse grup itu, sehingga Muse yang membuat jadwalnya di
+  server-nya (sekali jalan/harian/mingguan, waktu WIB, meleset
+  ±menit mengikuti Muse). Saat pengingatnya tiba, Muse memposting
+  kartu “Mengirim pengingat: …” di thread; relay bot me-polling
+  thread itu lewat daemon browser (job khusus, antre seperti job
+  biasa) dan meneruskan isinya ke WhatsApp, dengan deduplikasi
+  persisten di `data/reminder-relay.json`. `/pengingat` di grup/DM
+  owner juga diteruskan ke Muse. Scheduler lokal lama
+  (`data/reminders.json`) masih ada hanya untuk entri lama.
 
 ## Skill yang terpasang
 

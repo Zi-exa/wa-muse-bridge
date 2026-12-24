@@ -732,6 +732,54 @@ def page_error(driver):
     return "Something went wrong" in body
 
 
+SCHEDULED_CARDS_JS = """
+const marker = 'Mengirim pengingat:';
+const all = [...document.querySelectorAll('div,article,section')];
+const cands = all.filter(e => {
+  const t = e.innerText || '';
+  return t.includes(marker) && t.length < 3000;
+});
+// Pilih kandidat terkecil yang tidak saling mengandung.
+cands.sort((a, b) => (a.innerText.length - b.innerText.length));
+const picked = [];
+for (const c of cands) {
+  if (picked.some(p => p.contains(c) || c.contains(p))) continue;
+  picked.push(c);
+}
+picked.sort((a, b) =>
+  (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1
+);
+const occ = {};
+return picked.map(c => {
+  const text = c.innerText || '';
+  const m = text.match(/Mengirim pengingat:\\s*([^\\n]+)/);
+  let message = m ? m[1].trim() : '';
+  message = message.replace(/\\s*View scheduled task.*$/i, '').trim();
+  occ[message] = (occ[message] || 0) + 1;
+  return {
+    message,
+    occ: occ[message],
+    raw: text.replace(/\\s+/g, ' ').trim().slice(0, 300),
+  };
+}).filter(c => c.message);
+"""
+
+
+def poll_thread_cards(driver, thread_url):
+    """Buka thread Muse dan kembalikan kartu pengingat terjadwal di dalamnya.
+
+    Dipakai relay pengingat: bridge hanya memanggil ini saat browser idle
+    (job polling antre seperti job biasa), lalu meneruskan isi kartu yang
+    belum pernah diteruskan ke WhatsApp.
+    """
+    driver.get(thread_url)
+    time.sleep(2)
+    wait_box(driver, timeout=30)
+    if page_error(driver):
+        raise RuntimeError("halaman muse.ai error saat polling thread")
+    return driver.execute_script(SCHEDULED_CARDS_JS) or []
+
+
 def do_job(driver, job):
     src = Path(job["file"])
     prompt_text = Path(job["prompt_file"]).read_text(encoding="utf-8")
@@ -965,7 +1013,16 @@ def main() -> int:
                     driver = launch_driver(profile)
                     holder["driver"] = driver
                     print("[browser] browser dibuka ulang untuk job", file=sys.stderr)
-                result = do_job(driver, job)
+                if job.get("poll_thread"):
+                    cards = poll_thread_cards(driver, job["poll_thread"])
+                    result = {
+                        "id": job_id,
+                        "status": "OK",
+                        "thread_url": job["poll_thread"],
+                        "cards": cards,
+                    }
+                else:
+                    result = do_job(driver, job)
             except Exception as exc:
                 result = {
                     "id": job_id,
