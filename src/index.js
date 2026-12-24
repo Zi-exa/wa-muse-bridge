@@ -1795,7 +1795,18 @@ async function fireRemindersRelayOnce() {
         if (seenAt && Date.now() - Date.parse(seenAt) < 12 * 3600 * 1000) {
           return false;
         }
-        await sendWA(jid, { text: `⏰ Pengingat: ${message}` });
+        try {
+          await sendWA(jid, { text: `⏰ Pengingat: ${message}` });
+        } catch (err) {
+          // Grup tidak lagi bisa dikirimi bot (forbidden): tandai selesai
+          // supaya tidak dicoba berulang tiap polling.
+          if (/forbidden/i.test(err?.message || '')) {
+            relaySeenStore.mark(fp);
+            log(`relay dropped (forbidden) jid=${jid} fp=${fp}`);
+            return false;
+          }
+          throw err;
+        }
         relaySeenStore.mark(fp);
         log(
           `relay pengingat terkirim jid=${jid} fp=${fp} msg=${message.slice(0, 60)}`,

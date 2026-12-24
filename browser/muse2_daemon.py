@@ -840,16 +840,23 @@ return true;
 """
 
 DETAIL_TEXT_JS = """
-const leaf = [...document.querySelectorAll('*')].filter(
-  e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
-)[0];
+const leaf =
+  [...document.querySelectorAll('*')].filter(
+    e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
+  )[0] ||
+  [...document.querySelectorAll('*')].filter(
+    e => e.children.length === 0 && (e.innerText || '').trim() === 'Has not run yet'
+  )[0];
+if (!leaf) return '';
 let p = leaf;
-for (let i = 0; i < 7 && p; i++, p = p.parentElement) {
+let best = '';
+for (let i = 0; i < 12 && p; i++, p = p.parentElement) {
   const t = p.innerText || '';
+  if (t.length > 6000) break;
+  best = t;
   if (t.includes('Edit in chat') || t.includes('Run now')) return t.slice(0, 4000);
-  if (t.length > 4000) break;
 }
-return leaf && leaf.parentElement ? (leaf.parentElement.innerText || '').slice(0, 1000) : '';
+return best.slice(0, 4000);
 """
 
 CLOSE_MODAL_JS = """
