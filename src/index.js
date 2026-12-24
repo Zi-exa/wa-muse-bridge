@@ -640,6 +640,8 @@ async function handleOwnerDm(s, msg, cmd) {
         '/grup belum        – semua yang belum disetujui',
         '/izinkan <nomor|jid> – izinkan grup',
         '/tolak <nomor|jid>   – keluarkan bot dari grup',
+        '/stop <jid|nomor>    – diamkan bot di grup itu',
+        '/aktif <jid|nomor>   – aktifkan lagi bot di grup itu',
         '/status            – grup menunggu & disetujui',
         '/skills            – daftar skill terpasang',
         '/skill pasang <nama> – mulai sesi pasang skill',
@@ -728,6 +730,28 @@ async function handleOwnerDm(s, msg, cmd) {
     }
     return reply(
       'Sub-perintah tidak dikenal. Pakai: /skill pasang|batal|hapus <nama>',
+    );
+  }
+
+  if (cmd.name === 'stop' || cmd.name === 'diam' || cmd.name === 'aktif') {
+    const jid = resolveDmTarget();
+    if (jid === null) {
+      return reply('Nomor itu tidak ada di daftar /grup terakhir. Kirim /grup dulu.');
+    }
+    if (!jid || !/@g\.us$/.test(jid)) {
+      return reply(
+        `Format: /${cmd.name} <jid grup>\n` +
+          `Contoh: /${cmd.name} 120363414707733747@g.us\n` +
+          'Bisa juga nomor dari /grup, atau quote pesan berisi JID grup.',
+      );
+    }
+    const muted = cmd.name !== 'aktif';
+    setMuted(jid, muted);
+    log(`grup ${jid} ${muted ? 'DIAM' : 'AKTIF'} via DM owner`);
+    return reply(
+      muted
+        ? `🔇 Bot distop (diam) di grup ${jid}.\nAktifkan lagi: /aktif ${jid}`
+        : `🔊 Bot diaktifkan lagi di grup ${jid}.`,
     );
   }
 
@@ -1350,8 +1374,9 @@ const HELP_TEXT = [
   '/skills – daftar skill yang terpasang',
   '/skill <nama> <perintah> – jalankan skill tertentu',
   '/id – tampilkan JID grup ini',
-  '/diam – bot diam di grup ini',
-  '/aktif – aktifkan bot lagi di grup ini',
+  '/diam /stop – bot diam di grup ini (admin)',
+  '/aktif – aktifkan bot lagi di grup ini (admin)',
+  'Dari DM owner: /stop <JID> dan /aktif <JID> untuk stop/aktifkan bot di grup mana pun.',
   '/pengingat – minta Muse tampilkan pengingat aktif',
   '/pengingat hapus <isi/ID> – minta Muse batalkan pengingat',
   '/help – bantuan ini',
@@ -1454,7 +1479,8 @@ async function handleCommand(s, msg, cmd, groupJid, senderJid) {
       return reply(`JID grup ini:\n${groupJid}`);
     case 'help':
       return reply(HELP_TEXT);
-    case 'diam': {
+    case 'diam':
+    case 'stop': {
       if (!adminOnly) {
         return reply('⛔ Perintah /diam dibatasi untuk admin bot.');
       }
@@ -1586,6 +1612,9 @@ async function handleMessages(s, messages, upsertType = 'notify') {
         [
           'izinkan',
           'tolak',
+          'stop',
+          'diam',
+          'aktif',
           'status',
           'grup',
           'groups',
@@ -1724,6 +1753,7 @@ async function fireDueRemindersOnce() {
   reminderTickRunning = true;
   try {
     for (const r of reminderStore.due(Date.now())) {
+      if (isMuted(r.jid)) continue;
       try {
         await sendWA(r.jid, { text: `⏰ Pengingat: ${r.text}` });
         reminderStore.complete(r.id, Date.now());
@@ -1770,6 +1800,7 @@ async function fireRemindersRelayOnce() {
       if (!threadUrl) continue;
       const isDmJid = jid.endsWith('@s.whatsapp.net');
       if (!isAllowedGroup(jid) && !isDmJid) continue;
+      if (isMuted(jid)) continue;
       if (Date.now() - (relayLastPollAt.get(jid) || 0) < 45000) continue;
       relayLastPollAt.set(jid, Date.now());
       let res;

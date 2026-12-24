@@ -326,6 +326,7 @@ const KNOWN_COMMANDS = new Set([
   'id',
   'help',
   'diam',
+  'stop',
   'aktif',
   'pengingat',
   'ingat',

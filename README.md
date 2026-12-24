@@ -141,7 +141,7 @@ Kirim langsung di grup (boleh diawali mention, misal `@lekto /status`):
 | `/skills` | Daftar skill yang terpasang di `.agents/skills/` beserta deskripsinya |
 | `/skill <nama> <perintah>` | Jalankan skill tertentu secara eksplisit (quote file/pesan atau tulis teksnya) |
 | `/id` | Tampilkan JID grup ini (untuk `ALLOWED_GROUP_JIDS`) |
-| `/diam` | Bot berhenti merespons di grup ini (perintah tetap dilayani) |
+| `/diam` / `/stop` | Bot berhenti merespons di grup ini (perintah tetap dilayani) |
 | `/aktif` | Aktifkan bot lagi di grup ini |
 | `/help` | Daftar perintah |
 
@@ -270,6 +270,8 @@ Balasan di DM:
 |---|---|
 | `/izinkan <nomor\|jid>` | Setujui: bot tetap di grup (nomor dari daftar `/grup`, JID langsung, atau tanpa argumen = grup yang menunggu) |
 | `/tolak <nomor\|jid>` | Bot langsung keluar dari grup itu |
+| `/stop <jid\|nomor>` | Diamkan bot di grup itu dari DM (target: JID langsung, nomor dari `/grup`, atau quote berisi JID) |
+| `/aktif <jid\|nomor>` | Aktifkan lagi bot di grup itu dari DM |
 | `/status` | Daftar grup yang menunggu dan yang sudah disetujui |
 | `/help` | Daftar perintah DM owner |
 | `/skills` | Daftar skill terpasang |
