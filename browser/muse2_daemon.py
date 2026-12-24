@@ -959,6 +959,17 @@ def poll_thread_cards(driver, thread_url, harvest=False):
         _scroll_harvest(driver)
     cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
     if not cards:
+        _scroll_harvest(driver)
+        try:
+            cards = driver.execute_script(SCHEDULED_CARDS_JS) or []
+        except Exception:
+            cards = []
+    if not cards and thread_url.endswith("7b6f7289"):
+        try:
+            driver.save_screenshot("/tmp/poll_nocards_7b6f.png")
+        except Exception:
+            pass
+    if not cards:
         try:
             diag = driver.execute_script(
                 "const m=[...document.querySelectorAll('div,article,section')]"
@@ -1484,6 +1495,13 @@ def main() -> int:
             if relay_tab is None or not _switch(relay_tab):
                 driver.switch_to.new_window("tab")
                 relay_tab = driver.current_window_handle
+            try:
+                driver.execute_cdp_cmd("Page.bringToFront", {})
+                driver.execute_cdp_cmd(
+                    "Emulation.setFocusEmulationEnabled", {"enabled": True}
+                )
+            except Exception:
+                pass
             polled = poll_thread_cards(
                 driver,
                 job["poll_thread"],
