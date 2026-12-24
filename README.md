@@ -199,6 +199,14 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   lebarnya ≥900px disertai salinan dokumen resolusi penuh agar tidak
   terkompresi server WhatsApp. WebP animasi dikirim sebagai dokumen
   asli supaya animasinya utuh.
+- Pengingat terjadwal di bot sendiri (bukan fitur jadwal Muse):
+  mention `@lekto ingatkan saya besok jam 7 <isi>`,
+  `... dalam 30 menit <isi>`, `... tiap hari jam 6 <isi>`, atau
+  `... tiap senin jam 8 <isi>` (semua waktu WIB). Pengingat tersimpan
+  persisten (`data/reminders.json`) dan dikirim bot ke chat asalnya
+  saat jatuh tempo — termasuk yang lewat saat pause siklus sandbox.
+  `/pengingat` untuk daftar di chat ini, `/pengingat hapus <ID>`
+  untuk membatalkan (hanya pembuat/owner). Di DM berlaku untuk owner.
 
 ## Skill yang terpasang
 

@@ -20,6 +20,10 @@ const {
   chunkText,
   normalizeNumber,
   isAnimatedWebp,
+  parseReminderRequest,
+  formatReminderTime,
+  formatReminderWhen,
+  nextReminderFireMs,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -347,4 +351,140 @@ test('isAnimatedWebp mengenali header VP8X animasi dan statis', () => {
   assert.equal(isAnimatedWebp(Buffer.from('bukan gambar sama sekali')), false);
   assert.equal(isAnimatedWebp(Buffer.alloc(5)), false);
   assert.equal(isAnimatedWebp(null), false);
+});
+
+test('parseReminderRequest membaca pengingat sekali jalan (WIB)', () => {
+  const now = Date.parse('2026-12-24T10:00:00+07:00'); // Kamis 10:00 WIB
+  const r = parseReminderRequest(
+    'ingatkan saya besok jam 7 deadline tugas ini',
+    now,
+  );
+  assert.equal(r.kind, 'create');
+  assert.equal(r.text, 'deadline tugas ini');
+  assert.equal(r.repeat.type, 'once');
+  assert.equal(r.fireAtMs, Date.parse('2026-12-25T07:00:00+07:00'));
+
+  const r2 = parseReminderRequest(
+    'atur pengingat besok jam 7 deadline tugas ini',
+    now,
+  );
+  assert.equal(r2.text, 'deadline tugas ini');
+  assert.equal(r2.fireAtMs, r.fireAtMs);
+
+  const r3 = parseReminderRequest('ingatkan saya jam 15.30 rapat RT', now);
+  assert.equal(r3.text, 'rapat RT');
+  assert.equal(r3.fireAtMs, Date.parse('2026-12-24T15:30:00+07:00'));
+
+  const r4 = parseReminderRequest(
+    'pengingat tanggal 25 desember 2026 jam 9 presentasi client',
+    now,
+  );
+  assert.equal(r4.text, 'presentasi client');
+  assert.equal(r4.fireAtMs, Date.parse('2026-12-25T09:00:00+07:00'));
+});
+
+test('parseReminderRequest membaca relatif, harian, dan mingguan', () => {
+  const now = Date.parse('2026-12-24T10:00:00+07:00');
+  const rel = parseReminderRequest(
+    'tolong ingatkan dalam 30 menit air mendidih',
+    now,
+  );
+  assert.equal(rel.text, 'air mendidih');
+  assert.equal(rel.fireAtMs, now + 30 * 60 * 1000);
+  assert.equal(rel.repeat.type, 'once');
+
+  const rel2 = parseReminderRequest('ingatkan saya 2 jam lagi jemput anak', now);
+  assert.equal(rel2.fireAtMs, now + 2 * 3600000);
+
+  const daily = parseReminderRequest(
+    'ingatkan tiap hari jam 6 pagi olahraga',
+    now,
+  );
+  assert.equal(daily.text, 'olahraga');
+  assert.deepEqual(daily.repeat, { type: 'daily' });
+  // Jam 6 hari ini sudah lewat -> besok 06:00.
+  assert.equal(daily.fireAtMs, Date.parse('2026-12-25T06:00:00+07:00'));
+
+  const weekly = parseReminderRequest(
+    'ingatkan setiap senin jam 8 apel pagi',
+    now,
+  );
+  assert.equal(weekly.text, 'apel pagi');
+  assert.deepEqual(weekly.repeat, { type: 'weekly', weekday: 1 });
+  assert.equal(weekly.fireAtMs, Date.parse('2026-12-28T08:00:00+07:00'));
+
+  const weeklyDefault = parseReminderRequest(
+    'ingatkan tiap senin pagi senam',
+    now,
+  );
+  assert.equal(weeklyDefault.text, 'senam');
+  assert.equal(
+    weeklyDefault.fireAtMs,
+    Date.parse('2026-12-28T07:00:00+07:00'),
+  );
+});
+
+test('parseReminderRequest menolak waktu lewat dan yang bukan perintah', () => {
+  const now = Date.parse('2026-12-24T10:00:00+07:00');
+  const past = parseReminderRequest('ingatkan hari ini jam 7 sudah lewat', now);
+  assert.match(past.error, /sudah lewat/);
+
+  const noTime = parseReminderRequest('ingatkan saya deadline tugas', now);
+  assert.match(noTime.error, /belum tahu waktunya/);
+
+  const noText = parseReminderRequest('ingatkan saya besok jam 7', now);
+  assert.match(noText.error, /Isi pengingatnya belum ada/);
+
+  assert.equal(parseReminderRequest('apa itu pengingat?', now), null);
+  assert.equal(parseReminderRequest('jelaskan fotosintesis', now), null);
+  assert.equal(parseReminderRequest('', now), null);
+});
+
+test('parseReminderRequest membaca daftar dan batalkan pengingat', () => {
+  const now = Date.parse('2026-12-24T10:00:00+07:00');
+  assert.deepEqual(parseReminderRequest('daftar pengingat', now), {
+    kind: 'list',
+  });
+  assert.deepEqual(parseReminderRequest('batalkan pengingat AB12', now), {
+    kind: 'cancel',
+    id: 'AB12',
+  });
+  assert.match(
+    parseReminderRequest('hapus pengingat', now).error,
+    /Sebutkan ID/,
+  );
+});
+
+test('format dan perhitungan jadwal pengingat berikutnya', () => {
+  const fire = Date.parse('2026-12-25T07:00:00+07:00'); // Jumat
+  assert.equal(
+    formatReminderTime(fire),
+    'Jumat, 25 Desember 2026 07:00 WIB',
+  );
+  assert.equal(
+    formatReminderWhen({ nextFireAt: fire, repeat: { type: 'once' } }),
+    'Jumat, 25 Desember 2026 07:00 WIB',
+  );
+  const daily = { nextFireAt: fire, repeat: { type: 'daily' } };
+  assert.equal(formatReminderWhen(daily), 'Tiap hari 07:00 WIB');
+  assert.equal(
+    nextReminderFireMs(daily, fire + 2 * 86400000 + 1000),
+    fire + 3 * 86400000,
+  );
+  const weekly = {
+    nextFireAt: fire,
+    repeat: { type: 'weekly', weekday: 5 },
+  };
+  assert.equal(formatReminderWhen(weekly), 'Tiap Jumat 07:00 WIB');
+  assert.equal(
+    nextReminderFireMs(weekly, fire + 1),
+    fire + 7 * 86400000,
+  );
+  assert.equal(
+    nextReminderFireMs(
+      { nextFireAt: fire, repeat: { type: 'once' } },
+      fire + 86400000,
+    ),
+    null,
+  );
 });

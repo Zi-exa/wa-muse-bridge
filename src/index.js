@@ -21,6 +21,7 @@ const {
   browserStatus,
 } = require('./muse');
 const { isMuted, setMuted } = require('./group-settings');
+const { createStore } = require('./reminders');
 const {
   isApproved,
   approve,
@@ -46,6 +47,9 @@ const {
   looksLikeStatusReply,
   nextPauseBoundaryMs,
   isAnimatedWebp,
+  parseReminderRequest,
+  formatReminderTime,
+  formatReminderWhen,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -53,6 +57,8 @@ const {
 } = require('./util');
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
+
+const reminderStore = createStore();
 
 /** Lebar gambar dalam px via sharp (dimuat malas); null bila gagal. */
 async function imageWidthPx(fileAbs) {
@@ -1322,6 +1328,94 @@ async function replyQueueFull(msg) {
   ).catch(() => {});
 }
 
+/**
+ * Tangani perintah pengingat berbahasa alami /pengingat di satu chat.
+ * Mengembalikan true bila teks memang perintah pengingat (sudah dijawab),
+ * false bila bukan sehingga alur normal lanjut.
+ */
+async function handleReminderText(s, msg, rawText, targetJid, senderJid) {
+  const parsed = parseReminderRequest(rawText, Date.now());
+  if (!parsed) return false;
+  const reply = (text) =>
+    sendWA(targetJid, { text }, { quoted: msg }).catch(() => {});
+  if (parsed.error) {
+    await reply(`⚠️ ${parsed.error}`);
+    return true;
+  }
+  if (parsed.kind === 'list') {
+    const items = reminderStore.listByJid(targetJid);
+    if (!items.length) {
+      await reply(
+        '📭 Belum ada pengingat di chat ini.\n' +
+          'Buat dengan: ingatkan saya besok jam 7 <isi pengingat>',
+      );
+      return true;
+    }
+    await reply(
+      [
+        '⏰ Pengingat di chat ini:',
+        ...items.map(
+          (r) => `• [${r.id}] ${r.text} — ${formatReminderWhen(r)}`,
+        ),
+      ].join('\n'),
+    );
+    return true;
+  }
+  if (parsed.kind === 'cancel') {
+    const ids = senderDigits(msg, senderJid);
+    const mine = ids.map((d) => normalizeNumber(d));
+    const target = reminderStore.getById(parsed.id);
+    if (!target || target.jid !== targetJid) {
+      await reply(`Pengingat [${parsed.id}] tidak ditemukan di chat ini.`);
+      return true;
+    }
+    const allowed =
+      isOwner(ids) ||
+      (target.creatorIds || []).some((c) => mine.includes(normalizeNumber(c)));
+    if (!allowed) {
+      await reply(
+        '⛔ Pengingat ini hanya bisa dibatalkan oleh pembuatnya atau owner.',
+      );
+      return true;
+    }
+    reminderStore.cancel(target.id);
+    log(`pengingat dibatalkan id=${target.id} jid=${targetJid}`);
+    await reply(`🗑️ Pengingat [${target.id}] "${target.text}" dibatalkan.`);
+    return true;
+  }
+  const reminder = reminderStore.create({
+    jid: targetJid,
+    text: parsed.text,
+    creatorJid: senderJid,
+    creatorIds: senderDigits(msg, senderJid),
+    nextFireAt: parsed.fireAtMs,
+    repeat: parsed.repeat,
+  });
+  log(
+    `pengingat dibuat id=${reminder.id} jid=${targetJid} ` +
+      `fireAt=${new Date(reminder.nextFireAt).toISOString()} repeat=${reminder.repeat.type}`,
+  );
+  const when =
+    reminder.repeat.type === 'once'
+      ? formatReminderTime(reminder.nextFireAt)
+      : formatReminderWhen(reminder);
+  await reply(
+    `✅ Pengingat dibuat [${reminder.id}]\n⏰ ${reminder.text}\n🗓️ ${when}`,
+  );
+  return true;
+}
+
+/** Ubah argumen "/pengingat ..." menjadi teks perintah pengingat alami. */
+function reminderTextFromSlashArgs(args) {
+  const a = String(args || '').trim();
+  if (!a) return 'daftar pengingat';
+  if (/^(hapus|batal)\b/i.test(a)) {
+    return a.replace(/^(hapus|batal)/i, 'batalkan');
+  }
+  if (/^(daftar|list)\b/i.test(a)) return 'daftar pengingat';
+  return `ingatkan saya ${a}`;
+}
+
 const HELP_TEXT = [
   'Perintah yang tersedia:',
   '/new – reset sesi chat Muse grup ini',
@@ -1331,7 +1425,15 @@ const HELP_TEXT = [
   '/id – tampilkan JID grup ini',
   '/diam – bot diam di grup ini',
   '/aktif – aktifkan bot lagi di grup ini',
+  '/pengingat – daftar pengingat di chat ini',
+  '/pengingat hapus <ID> – batalkan pengingat (pembuat/owner)',
   '/help – bantuan ini',
+  '',
+  'Pengingat bahasa alami (mention Lekto):',
+  '• @lekto ingatkan saya besok jam 7 <isi> – sekali jalan',
+  '• @lekto ingatkan saya dalam 30 menit <isi> – relatif',
+  '• @lekto ingatkan saya tiap hari jam 6 <isi> – berulang harian',
+  '• @lekto ingatkan saya tiap senin jam 8 <isi> – berulang mingguan',
   '',
   'Selain perintah di atas: mention/sapa Lekto untuk pertanyaan bebas, atau quote file/pesan lalu mention Lekto dengan permintaanmu (ringkas, humanisasi, ubah format).',
 ].join('\n');
@@ -1442,6 +1544,17 @@ async function handleCommand(s, msg, cmd, groupJid, senderJid) {
       log(`grup ${groupJid} AKTIF`);
       return reply('🔊 Bot aktif lagi di grup ini.');
     }
+    case 'pengingat':
+    case 'ingat': {
+      await handleReminderText(
+        s,
+        msg,
+        reminderTextFromSlashArgs(cmd.args),
+        groupJid,
+        senderJid,
+      );
+      return;
+    }
     default:
       return reply(
         `Perintah /${cmd.name} tidak dikenal. Ketik /help untuk daftar perintah.`,
@@ -1515,6 +1628,30 @@ async function handleMessages(s, messages, upsertType = 'notify') {
       // DM: perintah owner (persetujuan grup, daftar grup, pasang skill).
       const dmCmd = parseCommand(text);
       const owner = isOwner(senderDigits(msg, senderJid));
+      // Pengingat di DM khusus owner (DM umum memang hanya untuk perintah
+      // owner); pengingat dikirim balik ke DM ini sebagai chat asal.
+      if (
+        owner &&
+        !pendingSkillInstall &&
+        dmCmd &&
+        ['pengingat', 'ingat'].includes(dmCmd.name)
+      ) {
+        await handleReminderText(
+          s,
+          msg,
+          reminderTextFromSlashArgs(dmCmd.args),
+          groupJid,
+          senderJid,
+        );
+        continue;
+      }
+      if (
+        owner &&
+        !pendingSkillInstall &&
+        (await handleReminderText(s, msg, text, groupJid, senderJid))
+      ) {
+        continue;
+      }
       if (
         dmCmd &&
         [
@@ -1565,6 +1702,13 @@ async function handleMessages(s, messages, upsertType = 'notify') {
       instruction.replace(/[^\p{L}\p{N}]+/gu, ''),
     );
 
+    // Perintah pengingat dijawab langsung di sini, tanpa job ke Muse.
+    if (
+      await handleReminderText(s, msg, instruction, groupJid, senderJid)
+    ) {
+      continue;
+    }
+
     // Dipanggil tanpa perintah ("@lekto" / "lekto?") -> perkenalan terpisah
     // dari panduan pemakaian.
     if (!intent && !hasInstruction) {
@@ -1579,8 +1723,9 @@ async function handleMessages(s, messages, upsertType = 'notify') {
           '• @lekto <pertanyaan> → tanya apa saja',
           '• Quote file/pesan, lalu @lekto <perintah> → ringkas, humanisasi, ubah format',
           '• @lekto buatkan gambar ... → buat gambar',
+          '• @lekto ingatkan saya besok jam 7 <isi> → pengingat (tiap hari/tiap senin juga bisa)',
           '',
-          'Perintah: /help /status /skills /skill /id /new /diam /aktif',
+          'Perintah: /help /status /skills /skill /id /new /diam /aktif /pengingat',
         ].join('\n'),
       });
       continue;
@@ -1641,6 +1786,45 @@ function scheduleReconnect(delayMs = 5000) {
   }, delayMs);
 }
 
+// Scheduler pengingat: cek tiap 20 detik, kirim yang jatuh tempo ke chat
+// asalnya. Data persisten di data/reminders.json, jadi pengingat yang lewat
+// saat sandbox pause siklus 100 menit langsung terkirim setelah resume.
+let reminderTimer = null;
+let reminderTickRunning = false;
+
+async function fireDueRemindersOnce() {
+  if (reminderTickRunning) return;
+  reminderTickRunning = true;
+  try {
+    for (const r of reminderStore.due(Date.now())) {
+      try {
+        await sendWA(r.jid, { text: `⏰ Pengingat: ${r.text}` });
+        reminderStore.complete(r.id, Date.now());
+        log(`pengingat terkirim id=${r.id} jid=${r.jid} repeat=${r.repeat?.type}`);
+      } catch (err) {
+        // Gagal kirim: biarkan untuk dicoba lagi pada tick berikutnya.
+        log(`pengingat gagal terkirim id=${r.id}: ${err?.message || err}`);
+      }
+    }
+  } finally {
+    reminderTickRunning = false;
+  }
+}
+
+function startReminderScheduler() {
+  if (reminderTimer) return;
+  const tick = () =>
+    fireDueRemindersOnce().catch((err) =>
+      log('scheduler pengingat:', err?.message || String(err)),
+    );
+  tick();
+  reminderTimer = setInterval(tick, 20000);
+  reminderTimer.unref?.();
+  log(
+    `scheduler pengingat aktif (${reminderStore.load().length} pengingat tersimpan)`,
+  );
+}
+
 async function startSocket() {
   if (sock) return;
   const baileys = await import('@whiskeysockets/baileys');
@@ -1672,6 +1856,7 @@ async function startSocket() {
     }
     if (connection === 'open') {
       flushConnectionWaiters(s);
+      startReminderScheduler();
       log('terhubung sebagai', s.user?.id || '(nomor bot)');
       log('identitas bot (pn/lid):', myIdentities().join(', '));
       const desiredName = config.botProfileName;

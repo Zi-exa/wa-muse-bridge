@@ -327,6 +327,8 @@ const KNOWN_COMMANDS = new Set([
   'help',
   'diam',
   'aktif',
+  'pengingat',
+  'ingat',
 ]);
 
 /**
@@ -373,8 +375,354 @@ function isAnimatedWebp(buffer) {
   );
 }
 
+// ---- Pengingat terjadwal (scheduler bot, zona WIB) ----
+// Semua waktu yang ditulis pengguna ditafsirkan sebagai WIB (UTC+7).
+// Indonesia tidak punya DST, jadi offset tetap cukup.
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const REMINDER_DAY_MS = 24 * 60 * 60 * 1000;
+const REMINDER_WEEKDAYS = {
+  minggu: 0,
+  senin: 1,
+  selasa: 2,
+  rabu: 3,
+  kamis: 4,
+  jumat: 5,
+  sabtu: 6,
+};
+const REMINDER_WEEKDAY_NAMES = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+];
+const REMINDER_MONTHS = {
+  januari: 0,
+  februari: 1,
+  maret: 2,
+  april: 3,
+  mei: 4,
+  juni: 5,
+  juli: 6,
+  agustus: 7,
+  september: 8,
+  oktober: 9,
+  november: 10,
+  desember: 11,
+};
+const REMINDER_MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function wibParts(ms) {
+  const d = new Date(ms + WIB_OFFSET_MS);
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth(),
+    day: d.getUTCDate(),
+    weekday: d.getUTCDay(),
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+  };
+}
+
+function wibEpoch(year, month, day, hour, minute) {
+  return Date.UTC(year, month, day, hour, minute, 0) - WIB_OFFSET_MS;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** "Kamis, 24 Desember 2026 10:30 WIB" untuk epoch ms. */
+function formatReminderTime(ms) {
+  const p = wibParts(ms);
+  return (
+    `${REMINDER_WEEKDAY_NAMES[p.weekday]}, ${p.day} ` +
+    `${REMINDER_MONTH_NAMES[p.month]} ${p.year} ` +
+    `${pad2(p.hour)}:${pad2(p.minute)} WIB`
+  );
+}
+
+/** Ringkasan jadwal untuk konfirmasi/daftar, mis. "Tiap hari 06:00 WIB". */
+function formatReminderWhen(reminder) {
+  const p = wibParts(reminder.nextFireAt);
+  const hm = `${pad2(p.hour)}:${pad2(p.minute)}`;
+  if (reminder.repeat?.type === 'daily') return `Tiap hari ${hm} WIB`;
+  if (reminder.repeat?.type === 'weekly') {
+    return `Tiap ${REMINDER_WEEKDAY_NAMES[reminder.repeat.weekday]} ${hm} WIB`;
+  }
+  return formatReminderTime(reminder.nextFireAt);
+}
+
+/** Kemunculan berikutnya (> nowMs) untuk pengingat berulang; null bila sekali. */
+function nextReminderFireMs(reminder, nowMs) {
+  const type = reminder?.repeat?.type;
+  if (type !== 'daily' && type !== 'weekly') return null;
+  if (!Number.isFinite(reminder.nextFireAt)) return null;
+  const step = type === 'daily' ? REMINDER_DAY_MS : 7 * REMINDER_DAY_MS;
+  let t = reminder.nextFireAt;
+  while (t <= nowMs) t += step;
+  return t;
+}
+
+function applyDayPart(hour, suffix) {
+  let h = hour;
+  if ((suffix === 'sore' || suffix === 'malam') && h < 12) h += 12;
+  else if (suffix === 'siang' && h < 12) h += 12;
+  else if (suffix === 'pagi' && h === 12) h = 0;
+  return h;
+}
+
+/** Cari token jam ("jam 7", "pukul 15.30", "07:00", "7 malam") di teks kecil. */
+function findTimeToken(lower) {
+  let m = lower.match(
+    /(?:jam|pukul)\s*(\d{1,2})(?:[.:](\d{2}))?\s*(pagi|siang|sore|malam)?/,
+  );
+  if (!m) m = lower.match(/\b(\d{1,2})[.:](\d{2})\s*(pagi|siang|sore|malam)?\b/);
+  if (!m) return null;
+  const hour = applyDayPart(parseInt(m[1], 10), m[3]);
+  const minute = m[2] ? parseInt(m[2], 10) : 0;
+  if (hour > 23 || minute > 59) return null;
+  return { hour, minute };
+}
+
+const REMINDER_DEFAULT_HOUR_BY_DAYPART = {
+  pagi: 7,
+  siang: 12,
+  sore: 16,
+  malam: 19,
+};
+
+/** Epoch kemunculan hari-weekday terdekat yang masih di masa depan. */
+function nextWeekdayEpoch(nowMs, weekday, hour, minute) {
+  const p = wibParts(nowMs);
+  const delta = (weekday - p.weekday + 7) % 7;
+  let t = wibEpoch(p.year, p.month, p.day + delta, hour, minute);
+  if (t <= nowMs) t += 7 * REMINDER_DAY_MS;
+  return t;
+}
+
+const REMINDER_EXAMPLES =
+  'Contoh: "ingatkan saya besok jam 7 deadline tugas", ' +
+  '"ingatkan tiap hari jam 6 olahraga", "dalam 30 menit air mendidih".';
+
+function cleanReminderMessage(text) {
+  let t = String(text || '');
+  t = t.replace(
+    /(tolong\s+)?(atur|buat|buatkan|set|pasang)\s+pengingat\b/i,
+    ' ',
+  );
+  t = t.replace(/\b(ingatkan|ingatin)\b(\s+(saya|kami|aku|kita|dong))?/i, ' ');
+  t = t.replace(/\bremind\s+me\b/i, ' ');
+  t = t.replace(/^pengingat\b/i, ' ');
+  t = t.replace(/dalam\s+\d+\s*(detik|menit|jam|hari)\b/i, ' ');
+  t = t.replace(/\d+\s*(detik|menit|jam|hari)\s+lagi\b/i, ' ');
+  t = t.replace(/setengah\s+jam\s+lagi\b/i, ' ');
+  t = t.replace(/sejam\s+lagi\b/i, ' ');
+  t = t.replace(/(tiap|setiap)\s+hari\b/i, ' ');
+  t = t.replace(
+    /(tiap|setiap)\s+(senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/i,
+    ' ',
+  );
+  t = t.replace(/(tiap|setiap)\s+(pagi|siang|sore|malam)\b/i, ' ');
+  t = t.replace(
+    /\btanggal\s+\d{1,2}\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)(\s+\d{4})?\b/i,
+    ' ',
+  );
+  t = t.replace(/\b\d{1,2}[\/\-]\d{1,2}([\/\-]\d{2,4})?\b/, ' ');
+  t = t.replace(/\bhari\s+ini\b/i, ' ');
+  t = t.replace(/\bbesok\b/i, ' ');
+  t = t.replace(/\bnanti\b/i, ' ');
+  t = t.replace(/\b(senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/i, ' ');
+  t = t.replace(
+    /(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2})?\s*(pagi|siang|sore|malam)?/i,
+    ' ',
+  );
+  t = t.replace(/\b\d{1,2}[.:]\d{2}\s*(pagi|siang|sore|malam)?\b/i, ' ');
+  t = t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/^[\s,:;.\-–—]+/, '');
+  t = t.replace(/^(tolong|saya|kami|aku|kita|dong)\s+/i, '');
+  t = t.replace(/^(pagi|siang|sore|malam)\s+/i, '');
+  t = t.replace(/^(untuk|supaya|agar|tentang|bahwa)\s+/i, '');
+  return t.trim();
+}
+
+/**
+ * Baca perintah pengingat berbahasa alami (setelah mention bot dibuang).
+ * Mengembalikan null bila bukan perintah pengingat, {kind:'list'},
+ * {kind:'cancel', id}, {kind:'create', text, fireAtMs, repeat}, atau
+ * {error} bila maksudnya pengingat tapi waktu/isi belum lengkap.
+ */
+function parseReminderRequest(rawText, nowMs = Date.now()) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+
+  const cancelWithId = lower.match(
+    /(?:batalkan|hapus|cancel|matikan)\s+(?:pengingat|jadwal|reminder)\s*[:#]?\s*([a-z0-9]{3,})/,
+  );
+  if (cancelWithId) {
+    return { kind: 'cancel', id: cancelWithId[1].toUpperCase() };
+  }
+  if (/(batalkan|hapus|cancel|matikan)\s+(pengingat|jadwal|reminder)\b/.test(lower)) {
+    return {
+      error:
+        'Sebutkan ID pengingatnya, misalnya "batalkan pengingat AB12". ' +
+        'ID pengingat ada di balasan pembuatan dan /pengingat.',
+    };
+  }
+
+  if (
+    /(daftar|list|lihat|tampilkan)\s+(semua\s+)?(pengingat|jadwal|reminder)\b/.test(
+      lower,
+    ) ||
+    /^pengingat(\s+saya)?\s*$/.test(lower) ||
+    /pengingat\s+(apa saja|saya|di (grup|chat) ini)\b/.test(lower)
+  ) {
+    return { kind: 'list' };
+  }
+
+  const intent =
+    /(tolong\s+)?(atur|buat|buatkan|set|pasang)\s+pengingat\b/.test(lower) ||
+    /\b(ingatkan|ingatin)\b/.test(lower) ||
+    /\bremind\s+me\b/.test(lower) ||
+    /^pengingat\b/.test(lower) ||
+    /\bpengingat\s+(besok|hari|nanti|tiap|setiap|dalam|tanggal|\d)/.test(lower);
+  if (!intent) return null;
+
+  const today = wibParts(nowMs);
+  const timeToken = findTimeToken(lower);
+  let fireAtMs = null;
+  let repeat = { type: 'once' };
+
+  const rel =
+    lower.match(/dalam\s+(\d+)\s*(detik|menit|jam|hari)\b/) ||
+    lower.match(/(\d+)\s*(detik|menit|jam|hari)\s+lagi\b/);
+  if (/setengah\s+jam\s+lagi\b/.test(lower)) {
+    fireAtMs = nowMs + 30 * 60 * 1000;
+  } else if (/sejam\s+lagi\b/.test(lower)) {
+    fireAtMs = nowMs + 60 * 60 * 1000;
+  } else if (rel) {
+    const mult = { detik: 1000, menit: 60000, jam: 3600000, hari: REMINDER_DAY_MS };
+    fireAtMs = nowMs + parseInt(rel[1], 10) * mult[rel[2]];
+  } else if (/(tiap|setiap)\s+hari\b/.test(lower) || /(tiap|setiap)\s+(pagi|siang|sore|malam)\b/.test(lower)) {
+    repeat = { type: 'daily' };
+    let { hour, minute } = timeToken || { hour: 7, minute: 0 };
+    if (!timeToken) {
+      const dp = lower.match(/(tiap|setiap)\s+(pagi|siang|sore|malam)\b/);
+      if (dp) hour = REMINDER_DEFAULT_HOUR_BY_DAYPART[dp[2]];
+    }
+    fireAtMs = wibEpoch(today.year, today.month, today.day, hour, minute);
+    if (fireAtMs <= nowMs) fireAtMs += REMINDER_DAY_MS;
+  } else {
+    const weekly = lower.match(
+      /(?:tiap|setiap)\s+(senin|selasa|rabu|kamis|jumat|sabtu|minggu)(?:\s+(pagi|siang|sore|malam))?/,
+    );
+    if (weekly) {
+      const weekday = REMINDER_WEEKDAYS[weekly[1]];
+      repeat = { type: 'weekly', weekday };
+      let { hour, minute } = timeToken || { hour: 7, minute: 0 };
+      if (!timeToken && weekly[2]) {
+        hour = REMINDER_DEFAULT_HOUR_BY_DAYPART[weekly[2]];
+      }
+      fireAtMs = nextWeekdayEpoch(nowMs, weekday, hour, minute);
+    }
+  }
+
+  if (fireAtMs == null) {
+    const hour = timeToken ? timeToken.hour : 7;
+    const minute = timeToken ? timeToken.minute : 0;
+    const monthDate = lower.match(
+      /\b(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)(?:\s+(\d{4}))?\b/,
+    );
+    const numericDate = lower.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
+    if (monthDate) {
+      const day = parseInt(monthDate[1], 10);
+      const month = REMINDER_MONTHS[monthDate[2]];
+      let year = monthDate[3] ? parseInt(monthDate[3], 10) : today.year;
+      fireAtMs = wibEpoch(year, month, day, hour, minute);
+      const check = wibParts(fireAtMs);
+      if (check.day !== day || check.month !== month) {
+        return { error: 'Tanggalnya tidak valid (misalnya 30 Februari). ' + REMINDER_EXAMPLES };
+      }
+      if (!monthDate[3] && fireAtMs <= nowMs) {
+        fireAtMs = wibEpoch(year + 1, month, day, hour, minute);
+      }
+    } else if (numericDate) {
+      const day = parseInt(numericDate[1], 10);
+      const month = parseInt(numericDate[2], 10) - 1;
+      let year = today.year;
+      if (numericDate[3]) {
+        year = parseInt(numericDate[3], 10);
+        if (year < 100) year += 2000;
+      }
+      if (month < 0 || month > 11) {
+        return { error: 'Tanggalnya tidak valid. Formatnya hari/bulan, misalnya 25/12. ' + REMINDER_EXAMPLES };
+      }
+      fireAtMs = wibEpoch(year, month, day, hour, minute);
+      const check = wibParts(fireAtMs);
+      if (check.day !== day || check.month !== month) {
+        return { error: 'Tanggalnya tidak valid. ' + REMINDER_EXAMPLES };
+      }
+      if (!numericDate[3] && fireAtMs <= nowMs) {
+        fireAtMs = wibEpoch(year + 1, month, day, hour, minute);
+      }
+    } else if (/\bbesok\b/.test(lower)) {
+      fireAtMs = wibEpoch(today.year, today.month, today.day + 1, hour, minute);
+    } else if (/\bhari\s+ini\b/.test(lower)) {
+      fireAtMs = wibEpoch(today.year, today.month, today.day, hour, minute);
+    } else {
+      const wd = lower.match(/\b(senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/);
+      if (wd) {
+        fireAtMs = nextWeekdayEpoch(nowMs, REMINDER_WEEKDAYS[wd[1]], hour, minute);
+      } else if (timeToken) {
+        fireAtMs = wibEpoch(today.year, today.month, today.day, hour, minute);
+        if (fireAtMs <= nowMs) fireAtMs += REMINDER_DAY_MS;
+      }
+    }
+  }
+
+  if (fireAtMs == null) {
+    return {
+      error: 'Aku belum tahu waktunya. ' + REMINDER_EXAMPLES,
+    };
+  }
+  const messageText = cleanReminderMessage(text);
+  if (!messageText) {
+    return {
+      error: 'Isi pengingatnya belum ada. Sebutkan apa yang mau diingatkan. ' + REMINDER_EXAMPLES,
+    };
+  }
+  if (repeat.type === 'once' && fireAtMs <= nowMs) {
+    return {
+      error:
+        'Waktu itu sudah lewat. Coba besok atau jam lain, misalnya ' +
+        '"besok jam 7".',
+    };
+  }
+  return { kind: 'create', text: messageText, fireAtMs, repeat };
+}
+
 module.exports = {
   digitsOnly,
+  parseReminderRequest,
+  formatReminderTime,
+  formatReminderWhen,
+  nextReminderFireMs,
   isAnimatedWebp,
   normalizeNumber,
   detectIntent,
