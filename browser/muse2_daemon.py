@@ -886,6 +886,14 @@ def _fetch_card_schedule(driver, card):
         file=sys.stderr,
     )
     try:
+        probe = driver.execute_script(
+            "return {seeAll: document.body.innerText.includes('See all scheduled tasks'), "
+            "modal: document.body.innerText.includes('Has not run yet')};"
+        )
+        print(f"[poll] probe setelah View: {probe}", file=sys.stderr)
+    except Exception:
+        pass
+    try:
         # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
         tagged = False
         for _ in range(12):
@@ -925,6 +933,17 @@ def _fetch_card_schedule(driver, card):
             time.sleep(0.6)
     except Exception as exc:
         print(f"[poll] fetch detail gagal: {type(exc).__name__}", file=sys.stderr)
+    if not detail_text:
+        try:
+            probe2 = driver.execute_script(
+                "return {edit: document.body.innerText.includes('Edit in chat'), "
+                "notRun: document.body.innerText.includes('Has not run yet'), "
+                "runHist: document.body.innerText.includes('Run history')};"
+            )
+            print(f"[poll] probe modal: {probe2}", file=sys.stderr)
+            driver.save_screenshot("/tmp/poll_fetch_fail.png")
+        except Exception:
+            pass
     print(
         f"[poll] detail kartu idx={view_idx} len={len(detail_text)} "
         f"head={(detail_text[:220] or '')!r}",
