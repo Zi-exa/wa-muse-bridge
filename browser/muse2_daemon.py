@@ -1480,12 +1480,14 @@ def main() -> int:
         emit(result)
         if result.get("status") == "OK":
             _cards = result.get("cards", [])
+            _bubbles = result.get("lastBubbles", [])
             print(
                 f"[poll-diag] thread={(job.get('poll_thread') or '')[-8:]} "
                 f"cards={len(_cards)} "
                 f"first={(_cards[0].get('title') if _cards else '')!r} "
                 f"pending={(_cards[0].get('pending') if _cards else '')} "
-                f"bubbles={len(result.get('lastBubbles', []))}",
+                f"bubbles={len(_bubbles)} "
+                f"last={((_bubbles[-1] if _bubbles else '')[:160])!r}",
                 file=sys.stderr,
             )
         last_activity = time.time()
