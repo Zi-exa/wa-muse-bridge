@@ -707,14 +707,6 @@ async function handleOwnerDm(s, msg, cmd) {
     const muted = cmd.name !== 'aktif';
     setMuted(jid, muted);
     log(`grup ${jid} ${muted ? 'DIAM' : 'AKTIF'} via DM owner`);
-    if (muted) {
-      mutedNoticeAtByJid.set(jid, Date.now());
-      await sendWA(jid, {
-        text: '🔇 Bot distop oleh owner di grup ini.',
-      }).catch((err) =>
-        log(`gagal kirim pesan stop ke grup ${jid}: ${err?.message || err}`),
-      );
-    }
     return reply(
       muted
         ? `🔇 Bot distop (diam) di grup ${jid}.\nAktifkan lagi: /aktif ${jid}`

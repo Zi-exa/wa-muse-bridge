@@ -276,7 +276,7 @@ Balasan di DM:
 |---|---|
 | `/izinkan <nomor\|jid>` | Setujui: bot tetap di grup (nomor dari daftar `/grup`, JID langsung, atau tanpa argumen = grup yang menunggu) |
 | `/tolak <nomor\|jid>` | Bot langsung keluar dari grup itu |
-| `/stop <jid\|nomor>` | Diamkan bot di grup itu dari DM (target: JID langsung, nomor dari `/grup`, atau quote berisi JID); bot memposting pemberitahuan di grup itu, dan bila ada yang memanggil bot saat distop bot membalas bahwa bot sedang distop owner (maks. 1×/5 menit per grup) |
+| `/stop <jid\|nomor>` | Diamkan bot di grup itu dari DM (target: JID langsung, nomor dari `/grup`, atau quote berisi JID); tidak ada pesan langsung ke grup; bila ada yang memanggil bot saat distop, bot membalas bahwa bot sedang distop owner (maks. 1×/5 menit per grup) |
 | `/aktif <jid\|nomor>` | Aktifkan lagi bot di grup itu dari DM |
 | `/status` | Daftar grup yang menunggu dan yang sudah disetujui |
 | `/help` | Daftar perintah DM owner |
