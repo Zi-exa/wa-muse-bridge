@@ -881,6 +881,10 @@ def _fetch_card_schedule(driver, card):
     except Exception:
         return panel_text, detail_text
     time.sleep(1.5)
+    print(
+        f"[poll] klik View kartu idx={view_idx} title={(card.get('title') or '')[:40]!r}",
+        file=sys.stderr,
+    )
     try:
         # Panel bisa lambat ter-render; tunggu baris tugasnya muncul.
         tagged = False
@@ -908,8 +912,13 @@ def _fetch_card_schedule(driver, card):
             except Exception:
                 pass
             time.sleep(0.6)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[poll] fetch detail gagal: {type(exc).__name__}", file=sys.stderr)
+    print(
+        f"[poll] detail kartu idx={view_idx} len={len(detail_text)} "
+        f"head={(detail_text[:220] or '')!r}",
+        file=sys.stderr,
+    )
     return panel_text, detail_text
 
 
