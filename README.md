@@ -416,15 +416,9 @@ tercapai. Ada 15 jadwal pause per hari karena reset tengah malam (alami
 hanya menghitung mesin baru (create, fork, CI); start/resume mesin yang
 sudah ada tidak dihitung.
 
-Kalau ada job yang sedang berjalan saat jadwal pause, bot mengirim pesan
-otomatis ke grup job tersebut ±30 detik sebelum jadwal pause (atau
-langsung saat job dimulai bila sisa waktu ke jadwal ≤60 detik):
-"⏳ Masih ada tugas yang sedang dikerjakan. Koneksi WhatsApp akan putus
-sebentar (beberapa detik) lalu tersambung lagi otomatis; hasil tugas tetap
-dikirim setelah selesai." Pesan notifikasi itu dihapus otomatis oleh bot
-begitu jobnya selesai (sukses atau gagal), jadi tidak menumpuk di grup.
-Grup yang sedang `/diam` tidak dikirimi pesan.
-Satu job mendapat paling banyak satu pesan per jadwal pause. Jadwal pause
+Saat pause, koneksi WA putus sebentar lalu reconnect otomatis; job yang
+sedang berjalan dibekukan bersama proses dan lanjut setelah resume.
+Bot tidak mengirim pemberitahuan pause ke grup. Jadwal pause
 di kode dihitung oleh `nextPauseBoundaryMs` (kelipatan 100 menit sejak
 00:00 UTC dengan reset tengah malam); kalau jadwal cron diubah, fungsi
 itu harus disesuaikan.

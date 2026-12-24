@@ -48,7 +48,6 @@ const {
   messageTimestampSeconds,
   isStaleMessage,
   looksLikeStatusReply,
-  nextPauseBoundaryMs,
   isAnimatedWebp,
   parseReminderRequest,
   parseScheduleTexts,
@@ -154,67 +153,7 @@ async function sendWA(
   throw lastErr;
 }
 
-// Pemberitahuan otomatis ke grup bila job sedang berjalan saat jadwal
-// suspend/resume siklus 100 menit (cron instabox-cycle-suspend di menit
-// :00/:20/:40 UTC; lihat nextPauseBoundaryMs untuk jadwal lengkapnya).
-const PAUSE_NOTICE_LEAD_MS = 30 * 1000;
-const PAUSE_NOTICE_SOON_MS = 60 * 1000;
-const PAUSE_NOTICE_TEXT =
-  '⏳ Masih ada tugas yang sedang dikerjakan. Koneksi WhatsApp akan putus sebentar (beberapa detik) lalu tersambung lagi otomatis; hasil tugas tetap dikirim setelah selesai.';
 let activeJob = null;
-let pauseNoticeTimer = null;
-
-async function notifyPauseIfActive(job, boundaryMs) {
-  if (!job || job !== activeJob) return false;
-  if (job.lastPauseNoticeKey === boundaryMs) return false;
-  if (!job.groupJid || isMuted(job.groupJid)) return false;
-  job.lastPauseNoticeKey = boundaryMs;
-  log(`[job ${job.jobId}] kirim pesan otomatis: koneksi WA pause sebentar`);
-  try {
-    const sent = await sendWA(job.groupJid, { text: PAUSE_NOTICE_TEXT }, {
-      quoted: job.msg,
-    });
-    if (sent?.key) {
-      job.pauseNoticeKeys = [...(job.pauseNoticeKeys || []), sent.key];
-    }
-    return true;
-  } catch (err) {
-    log(`[job ${job.jobId}] gagal kirim pesan pause: ${err?.message || err}`);
-    return false;
-  }
-}
-
-/** Hapus pesan notifikasi pause milik job ini setelah job selesai (best effort). */
-async function deletePauseNotices(job) {
-  const keys = job?.pauseNoticeKeys || [];
-  if (job) job.pauseNoticeKeys = [];
-  for (const key of keys) {
-    try {
-      await sendWA(job.groupJid, { delete: key });
-      log(`[job ${job.jobId}] pesan notifikasi pause dihapus`);
-    } catch (err) {
-      log(`gagal hapus pesan notifikasi pause: ${err?.message || err}`);
-    }
-  }
-}
-
-function maybeNotifyPauseSoon(job) {
-  const boundaryMs = nextPauseBoundaryMs();
-  if (boundaryMs - Date.now() <= PAUSE_NOTICE_SOON_MS) {
-    void notifyPauseIfActive(job, boundaryMs);
-  }
-}
-
-function schedulePauseNotice(boundaryMs = nextPauseBoundaryMs()) {
-  const targetMs = boundaryMs - PAUSE_NOTICE_LEAD_MS;
-  const delayMs = Math.max(0, targetMs - Date.now());
-  pauseNoticeTimer = setTimeout(() => {
-    pauseNoticeTimer = null;
-    if (activeJob) void notifyPauseIfActive(activeJob, boundaryMs);
-    schedulePauseNotice(nextPauseBoundaryMs(boundaryMs + 1));
-  }, delayMs);
-  if (pauseNoticeTimer.unref) pauseNoticeTimer.unref();
-}
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1031,11 +970,8 @@ async function handleJob(s, msg, intent, text, opts = {}) {
     groupJid,
     msg,
     startedAt: Date.now(),
-    lastPauseNoticeKey: null,
-    pauseNoticeKeys: [],
   };
   activeJob = jobState;
-  maybeNotifyPauseSoon(jobState);
 
   await sendReaction(s, msg, '⏳');
 
@@ -1351,7 +1287,6 @@ async function handleJob(s, msg, intent, text, opts = {}) {
       { quoted: msg },
     ).catch(() => {});
   } finally {
-    await deletePauseNotices(jobState).catch(() => {});
     if (activeJob === jobState) activeJob = null;
   }
 }
@@ -2103,7 +2038,6 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
 
 pruneOldJobs();
 setInterval(pruneOldJobs, 6 * 60 * 60 * 1000).unref();
-schedulePauseNotice();
 
 if (config.groupScanSeconds > 0) {
   // Pemindaian ringan: satu query metadata grup per interval, hanya untuk
