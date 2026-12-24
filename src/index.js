@@ -256,6 +256,8 @@ function isOwner(ids) {
 const pendingJoins = new Map(); // groupJid -> {timer, subject}
 // Daftar bernomor dari perintah /grup terakhir (untuk /izinkan <nomor>).
 let lastGroupList = [];
+// Terakhir kali bot memberi pesan "sedang distop" per grup (throttle 5 menit).
+const mutedNoticeAtByJid = new Map();
 // Sesi pasang skill lewat DM: /skill pasang <nama> lalu kirim isi SKILL.md.
 const SKILL_INSTALL_TTL_MS = 10 * 60 * 1000;
 let pendingSkillInstall = null; // {name, startedAt}
@@ -705,6 +707,14 @@ async function handleOwnerDm(s, msg, cmd) {
     const muted = cmd.name !== 'aktif';
     setMuted(jid, muted);
     log(`grup ${jid} ${muted ? 'DIAM' : 'AKTIF'} via DM owner`);
+    if (muted) {
+      mutedNoticeAtByJid.set(jid, Date.now());
+      await sendWA(jid, {
+        text: '🔇 Bot distop oleh owner di grup ini.',
+      }).catch((err) =>
+        log(`gagal kirim pesan stop ke grup ${jid}: ${err?.message || err}`),
+      );
+    }
     return reply(
       muted
         ? `🔇 Bot distop (diam) di grup ${jid}.\nAktifkan lagi: /aktif ${jid}`
@@ -1614,7 +1624,25 @@ async function handleMessages(s, messages, upsertType = 'notify') {
       continue;
     }
 
-    if (isMuted(groupJid)) continue;
+    if (isMuted(groupJid)) {
+      // Ada yang memanggil bot saat distop owner: beri tahu (maks 1x/5 menit).
+      if (
+        called &&
+        Date.now() - (mutedNoticeAtByJid.get(groupJid) || 0) > 300000
+      ) {
+        mutedNoticeAtByJid.set(groupJid, Date.now());
+        await sendWA(
+          groupJid,
+          {
+            text:
+              '🔇 Bot sedang distop oleh owner di grup ini, jadi tidak bisa dipakai dulu. ' +
+              'Hubungi owner kalau perlu diaktifkan lagi.',
+          },
+          { quoted: msg },
+        ).catch(() => {});
+      }
+      continue;
+    }
     if (!called) continue;
 
     const instruction = stripBotAddress(text);
