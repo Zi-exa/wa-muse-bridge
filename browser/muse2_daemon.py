@@ -940,7 +940,7 @@ const rows = [...modal.querySelectorAll('button,[role=button],li')].filter(
 rows.forEach((e, i) => e.setAttribute('data-relay-taskrow', String(i)));
 return rows.map((e, i) => {
   const lines = (e.innerText || '').split(NL).map(x => x.trim()).filter(Boolean);
-  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || '', html: e.outerHTML.slice(0, 2000)};
+  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || ''};
 });
 """
 
@@ -962,21 +962,6 @@ for (let i = 0; i < 12 && p; i++, p = p.parentElement) {
 return best.slice(0, 4000);
 """
 
-EDIT_TAG_JS = """
-const leaf = [...document.querySelectorAll('*')].filter(
-  e => e.children.length === 0 && (e.innerText || '').trim() === 'Edit in chat'
-)[0];
-if (!leaf) return false;
-let p = leaf;
-for (let i = 0; i < 5 && p; i++, p = p.parentElement) {
-  if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button') {
-    p.setAttribute('data-relay-edit', '1');
-    return true;
-  }
-}
-leaf.setAttribute('data-relay-edit', '1');
-return true;
-"""
 
 _SEELALL_CACHE = {}
 
@@ -1031,7 +1016,6 @@ def poll_scheduled_tasks(driver, thread_url):
         except Exception:
             pass
         time.sleep(0.5)
-    print(f"[poll-jadwal] avatar tagged={tagged}", file=sys.stderr)
     if not tagged:
         try:
             cands = driver.execute_script(
@@ -1039,7 +1023,6 @@ def poll_scheduled_tasks(driver, thread_url):
                 ".filter(e => (e.getAttribute('aria-label')||'').toLowerCase().includes('muse'))"
                 ".map(e => { const r = e.getBoundingClientRect(); return e.tagName + ' aria=' + (e.getAttribute('aria-label')||'') + ' @' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height); }).slice(0, 10);"
             )
-            print(f"[poll-jadwal] kandidat Muse: {cands} vw={driver.execute_script('return innerWidth;')}", file=sys.stderr)
         except Exception:
             pass
     if not tagged:
@@ -1058,7 +1041,6 @@ def poll_scheduled_tasks(driver, thread_url):
         except Exception:
             pass
         time.sleep(0.5)
-    print(f"[poll-jadwal] seeall tagged={tagged}", file=sys.stderr)
     if not tagged:
         return {"tasks": []}
     try:
@@ -1070,8 +1052,6 @@ def poll_scheduled_tasks(driver, thread_url):
         rows = driver.execute_script(SCHEDULED_ROWS_JS) or []
     except Exception as exc:
         rows = []
-        print(f"[poll-jadwal] rows gagal: {type(exc).__name__}", file=sys.stderr)
-    print(f"[poll-jadwal] rows={rows}", file=sys.stderr)
     tasks = []
     processed = False
     for row in rows[:6]:
@@ -1084,8 +1064,8 @@ def poll_scheduled_tasks(driver, thread_url):
         }
         cache_key = (base["title"], base["cadenceText"])
         cached = _SEELALL_CACHE.get(cache_key)
-        if cached and time.time() - cached[2] < 600:
-            base["detailText"], base["threadUrl"] = cached[0], cached[1]
+        if cached and time.time() - cached[1] < 600:
+            base["detailText"] = cached[0]
             tasks.append(base)
             continue
         if processed:
@@ -1111,40 +1091,12 @@ def poll_scheduled_tasks(driver, thread_url):
                         "return {edit: document.body.innerText.includes('Edit in chat'), "
                         "runHist: document.body.innerText.includes('Run history')};"
                     )
-                    print(f"[poll-jadwal] detail kosong probe={probe}", file=sys.stderr)
-                    driver.save_screenshot("/tmp/poll_jadwal_fail.png")
                 except Exception:
                     pass
             found_thread = ""
-            try:
-                url_before_edit = (driver.current_url or "").split("?")[0]
-                if driver.execute_script(EDIT_TAG_JS):
-                    _click_tagged(driver, "[data-relay-edit='1']")
-                    time.sleep(2)
-                    cur = (driver.current_url or "").split("?")[0]
-                    # Hanya anggap terpetakan bila benar-benar berpindah
-                    # thread; diam di URL yang sama berarti klik tidak
-                    # menavigasi (jangan salahkan thread polling ini).
-                    if "/thread/" in cur and cur.rstrip("/") != url_before_edit.rstrip("/"):
-                        found_thread = cur.rstrip("/")
-                    print(
-                        f"[poll-jadwal] edit -> url={cur[:80]!r} found={found_thread!r} "
-                        f"detailLen={len(base['detailText'])}",
-                        file=sys.stderr,
-                    )
-                    try:
-                        driver.save_screenshot("/tmp/poll_edit.png")
-                    except Exception:
-                        pass
-            except Exception as exc:
-                print(f"[poll-jadwal] edit gagal: {type(exc).__name__}", file=sys.stderr)
             base["threadUrl"] = found_thread
-            if base["detailText"] or found_thread:
-                _SEELALL_CACHE[cache_key] = (
-                    base["detailText"],
-                    found_thread,
-                    time.time(),
-                )
+            if base["detailText"]:
+                _SEELALL_CACHE[cache_key] = (base["detailText"], time.time())
         except Exception:
             pass
         tasks.append(base)

@@ -1277,6 +1277,25 @@ async function handleJob(s, msg, intent, text, opts = {}) {
     await sendReaction(s, msg, '✅');
     lastJobDoneAtByJid.set(groupJid, Date.now());
     log(`[job ${jobId}] selesai`);
+    try {
+      const ackText = fs.existsSync(outputAbs)
+        ? fs.readFileSync(outputAbs, 'utf8')
+        : '';
+      const isReminderJob =
+        parseReminderRequest(text, Date.now())?.kind === 'create' ||
+        /kuingatkan|mengingatkan/i.test(ackText);
+      if (isReminderJob) {
+        recentReminderJobs.push({
+          jid: groupJid,
+          threadUrl: loadGroupSessions()[groupJid]?.threadUrl || '',
+          at: Date.now(),
+          bound: false,
+        });
+        if (recentReminderJobs.length > 10) {
+          recentReminderJobs.splice(0, recentReminderJobs.length - 10);
+        }
+      }
+    } catch {}
   } catch (err) {
     log(`[job ${jobId}] gagal:`, err?.message || String(err));
     await sendReaction(s, msg, '❌').catch(() => {});
@@ -1800,6 +1819,7 @@ function scheduleReconnect(delayMs = 5000) {
 let relayTimer = null;
 let relayTickRunning = false;
 const relayLastPollAt = new Map();
+const recentReminderJobs = [];
 let lastScheduledPollAt = 0;
 const loggedUnmappedAt = new Map();
 
@@ -1830,13 +1850,23 @@ async function fireRemindersRelayOnce() {
             ]),
           );
           for (const task of schedRes.tasks || []) {
-            const tUrl = normThreadUrl(task.threadUrl);
+            let tUrl = normThreadUrl(task.threadUrl);
             let jid = tUrl ? byThread.get(tUrl) : null;
             if (!jid && task.title) {
               jid =
                 relaySeenStore
                   .listWatches()
                   .find((w) => w.title === task.title)?.jid || null;
+            }
+            if (!jid) {
+              const bind = recentReminderJobs.find(
+                (r) => !r.bound && Date.now() - r.at < 180000,
+              );
+              if (bind) {
+                bind.bound = true;
+                jid = bind.jid;
+                if (!tUrl) tUrl = normThreadUrl(bind.threadUrl);
+              }
             }
             if (!jid) {
               const lk = `${task.title}|${tUrl}`;
