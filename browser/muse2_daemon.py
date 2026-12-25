@@ -1033,6 +1033,7 @@ def poll_scheduled_tasks(driver, thread_url):
         except Exception:
             pass
         time.sleep(0.5)
+    print(f"[poll-jadwal] avatar tagged={tagged}", file=sys.stderr)
     if not tagged:
         return {"tasks": []}
     try:
@@ -1049,6 +1050,7 @@ def poll_scheduled_tasks(driver, thread_url):
         except Exception:
             pass
         time.sleep(0.5)
+    print(f"[poll-jadwal] seeall tagged={tagged}", file=sys.stderr)
     if not tagged:
         return {"tasks": []}
     try:
@@ -1058,8 +1060,10 @@ def poll_scheduled_tasks(driver, thread_url):
     time.sleep(2.5)
     try:
         rows = driver.execute_script(SCHEDULED_ROWS_JS) or []
-    except Exception:
+    except Exception as exc:
         rows = []
+        print(f"[poll-jadwal] rows gagal: {type(exc).__name__}", file=sys.stderr)
+    print(f"[poll-jadwal] rows={rows}", file=sys.stderr)
     tasks = []
     processed = False
     for row in rows[:6]:
