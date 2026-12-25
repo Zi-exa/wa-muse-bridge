@@ -945,15 +945,13 @@ return rows.map((e, i) => {
 """
 
 DETAIL_TEXT_JS = """
-const leaf =
-  [...document.querySelectorAll('*')].filter(
-    e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
-  )[0] ||
-  [...document.querySelectorAll('*')].filter(
-    e => e.children.length === 0 && (e.innerText || '').trim() === 'Has not run yet'
-  )[0];
-if (!leaf) return '';
-let p = leaf;
+const cands = [...document.querySelectorAll('*')].filter(e => {
+  const t = (e.innerText || '').trim();
+  return t === 'Run history' || t === 'Has not run yet';
+});
+if (!cands.length) return '';
+cands.sort((a, b) => (a.innerText.length - b.innerText.length));
+let p = cands[0];
 let best = '';
 for (let i = 0; i < 12 && p; i++, p = p.parentElement) {
   const t = p.innerText || '';
