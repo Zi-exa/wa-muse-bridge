@@ -1099,10 +1099,24 @@ def poll_scheduled_tasks(driver, thread_url):
                 driver, f"[data-relay-taskrow='{row.get('idx', 0)}']"
             )
             time.sleep(1.5)
-            try:
-                base["detailText"] = driver.execute_script(DETAIL_TEXT_JS) or ""
-            except Exception:
-                base["detailText"] = ""
+            for _ in range(14):
+                try:
+                    base["detailText"] = driver.execute_script(DETAIL_TEXT_JS) or ""
+                except Exception:
+                    base["detailText"] = ""
+                if base["detailText"]:
+                    break
+                time.sleep(0.5)
+            if not base["detailText"]:
+                try:
+                    probe = driver.execute_script(
+                        "return {edit: document.body.innerText.includes('Edit in chat'), "
+                        "runHist: document.body.innerText.includes('Run history')};"
+                    )
+                    print(f"[poll-jadwal] detail kosong probe={probe}", file=sys.stderr)
+                    driver.save_screenshot("/tmp/poll_jadwal_fail.png")
+                except Exception:
+                    pass
             found_thread = ""
             try:
                 url_before_edit = (driver.current_url or "").split("?")[0]
