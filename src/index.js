@@ -1290,6 +1290,7 @@ async function handleJob(s, msg, intent, text, opts = {}) {
           threadUrl: loadGroupSessions()[groupJid]?.threadUrl || '',
           at: Date.now(),
           bound: false,
+          core: String(text || ''),
         });
         if (recentReminderJobs.length > 10) {
           recentReminderJobs.splice(0, recentReminderJobs.length - 10);
@@ -1853,22 +1854,31 @@ async function fireRemindersRelayOnce() {
             let tUrl = normThreadUrl(task.threadUrl);
             let jid = tUrl ? byThread.get(tUrl) : null;
             if (!jid && task.title) {
-              jid =
-                relaySeenStore
-                  .listWatches()
-                  .find((w) => w.title === task.title)?.jid || null;
+              const wMatch = relaySeenStore
+                .listWatches()
+                .find((w) => w.title === task.title);
+              if (wMatch) {
+                jid = wMatch.jid;
+                if (!tUrl) tUrl = normThreadUrl(wMatch.threadUrl);
+              }
             }
             if (!jid) {
-              const bind = recentReminderJobs.find(
-                (r) => !r.bound && Date.now() - r.at < 180000,
-              );
+              const bind = recentReminderJobs.find((r) => {
+                if (r.bound || Date.now() - r.at >= 180000) return false;
+                const titleWords = (task.title || '')
+                  .toLowerCase()
+                  .split(/[^\p{L}\p{N}]+/u)
+                  .filter((w) => w.length > 3);
+                const core = (r.core || '').toLowerCase();
+                return titleWords.filter((w) => core.includes(w)).length >= 2;
+              });
               if (bind) {
                 bind.bound = true;
                 jid = bind.jid;
                 if (!tUrl) tUrl = normThreadUrl(bind.threadUrl);
               }
             }
-            if (!jid) {
+            if (!jid || !tUrl) {
               const lk = `${task.title}|${tUrl}`;
               if (Date.now() - (loggedUnmappedAt.get(lk) || 0) > 3600000) {
                 loggedUnmappedAt.set(lk, Date.now());
