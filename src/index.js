@@ -1827,16 +1827,16 @@ async function fireRemindersRelayOnce() {
         log(`relay pengingat: poll gagal jid=${jid}: ${err?.message || err}`);
         continue;
       }
-      const forwardCard = async (message, occ) => {
+      const forwardCard = async (message, occ, dedupeMs = 12 * 3600 * 1000) => {
         const fp = crypto
           .createHash('sha1')
           .update(`${threadUrl}|${message}|${occ || 1}`)
           .digest('hex')
           .slice(0, 16);
-        // Dedupe berjendela: kartu yang sama yang muncul lagi >12 jam
-        // kemudian (pengingat berulang) diteruskan lagi.
+        // Dedupe berjendela: kartu yang sama yang muncul lagi setelah
+        // jendela dedupe lewat (pengingat berulang) diteruskan lagi.
         const seenAt = relaySeenStore.list()[fp];
-        if (seenAt && Date.now() - Date.parse(seenAt) < 12 * 3600 * 1000) {
+        if (seenAt && Date.now() - Date.parse(seenAt) < dedupeMs) {
           return false;
         }
         try {
@@ -1938,7 +1938,10 @@ async function fireRemindersRelayOnce() {
           !jobRecent
         ) {
           try {
-            const sent = await forwardCard(bottomBubble, 1);
+            // Jendela dedupe pendek khusus bubble: teks pengingat yang
+            // sama persis dari pengulangan baru (baseline sempat berubah
+            // ke balasan lain di antaranya) harus tetap bisa terkirim.
+            const sent = await forwardCard(bottomBubble, 1, 15 * 60 * 1000);
             if (sent) {
               log(
                 `relay fallback bubble jid=${jid} msg=${bottomBubble.slice(0, 60)}`,
@@ -1947,13 +1950,19 @@ async function fireRemindersRelayOnce() {
             for (const watch of watches) {
               relaySeenStore.deleteWatch(watch.key);
             }
+            relaySeenStore.setThreadState(threadUrl, {
+              jid,
+              lastBubble: bottomBubble,
+            });
           } catch (err) {
             log(
               `relay fallback bubble gagal jid=${jid}: ${err?.message || err}`,
             );
           }
-        }
-        if (bottomBubble !== prevBottom) {
+        } else if (
+          bottomBubble !== prevBottom &&
+          !(looksLikeReminder && jobRecent)
+        ) {
           relaySeenStore.setThreadState(threadUrl, {
             jid,
             lastBubble: bottomBubble,
