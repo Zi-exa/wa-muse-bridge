@@ -895,7 +895,7 @@ def _scroll_harvest(driver):
 
 AVATAR_TAG_JS = """
 const els = [...document.querySelectorAll('div')].filter(
-  e => (e.getAttribute('aria-label') || '').trim().toLowerCase() === 'muse'
+  e => (e.getAttribute('aria-label') || '').trim().toLowerCase().includes('muse')
 );
 const cands = els
   .map(e => ({e, r: e.getBoundingClientRect()}))
@@ -1039,7 +1039,7 @@ def poll_scheduled_tasks(driver, thread_url):
             cands = driver.execute_script(
                 "return [...document.querySelectorAll('[aria-label]')]"
                 ".filter(e => (e.getAttribute('aria-label')||'').toLowerCase().includes('muse'))"
-                ".map(e => { const r = e.getBoundingClientRect(); return e.tagName + ' @' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height); }).slice(0, 10);"
+                ".map(e => { const r = e.getBoundingClientRect(); return e.tagName + ' aria=' + (e.getAttribute('aria-label')||'') + ' @' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height); }).slice(0, 10);"
             )
             print(f"[poll-jadwal] kandidat Muse: {cands} vw={driver.execute_script('return innerWidth;')}", file=sys.stderr)
         except Exception:
