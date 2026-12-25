@@ -1035,6 +1035,16 @@ def poll_scheduled_tasks(driver, thread_url):
         time.sleep(0.5)
     print(f"[poll-jadwal] avatar tagged={tagged}", file=sys.stderr)
     if not tagged:
+        try:
+            cands = driver.execute_script(
+                "return [...document.querySelectorAll('[aria-label]')]"
+                ".filter(e => (e.getAttribute('aria-label')||'').toLowerCase().includes('muse'))"
+                ".map(e => { const r = e.getBoundingClientRect(); return e.tagName + ' @' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height); }).slice(0, 10);"
+            )
+            print(f"[poll-jadwal] kandidat Muse: {cands} vw={driver.execute_script('return innerWidth;')}", file=sys.stderr)
+        except Exception:
+            pass
+    if not tagged:
         return {"tasks": []}
     try:
         _click_tagged(driver, "div[data-relay-avatar='1']")
@@ -1681,6 +1691,10 @@ def main() -> int:
             if relay_tab is None or not _switch(relay_tab):
                 driver.switch_to.new_window("tab")
                 relay_tab = driver.current_window_handle
+                try:
+                    driver.set_window_size(1280, 900)
+                except Exception:
+                    pass
             try:
                 driver.execute_cdp_cmd("Page.bringToFront", {})
                 driver.execute_cdp_cmd(
