@@ -1105,14 +1105,23 @@ def poll_scheduled_tasks(driver, thread_url):
                 base["detailText"] = ""
             found_thread = ""
             try:
+                url_before_edit = (driver.current_url or "").split("?")[0]
                 if driver.execute_script(EDIT_TAG_JS):
                     _click_tagged(driver, "[data-relay-edit='1']")
                     time.sleep(2)
                     cur = (driver.current_url or "").split("?")[0]
-                    if "/thread/" in cur:
+                    # Hanya anggap terpetakan bila benar-benar berpindah
+                    # thread; diam di URL yang sama berarti klik tidak
+                    # menavigasi (jangan salahkan thread polling ini).
+                    if "/thread/" in cur and cur.rstrip("/") != url_before_edit.rstrip("/"):
                         found_thread = cur.rstrip("/")
-            except Exception:
-                pass
+                    print(
+                        f"[poll-jadwal] edit -> url={cur[:80]!r} found={found_thread!r} "
+                        f"detailLen={len(base['detailText'])}",
+                        file=sys.stderr,
+                    )
+            except Exception as exc:
+                print(f"[poll-jadwal] edit gagal: {type(exc).__name__}", file=sys.stderr)
             base["threadUrl"] = found_thread
             if base["detailText"] or found_thread:
                 _SEELALL_CACHE[cache_key] = (
