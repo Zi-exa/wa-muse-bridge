@@ -1733,7 +1733,7 @@ def main() -> int:
                     print(f"[browser] baris job tidak valid: {exc}", file=sys.stderr)
                     continue
                 parsed["_queued_at"] = time.time()
-                if parsed.get("poll_thread"):
+                if parsed.get("poll_thread") or parsed.get("poll_scheduled"):
                     poll_queue.append(parsed)
                 else:
                     job_queue.append(parsed)
