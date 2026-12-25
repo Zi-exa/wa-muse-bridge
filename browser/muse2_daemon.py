@@ -940,7 +940,7 @@ const rows = [...modal.querySelectorAll('button,[role=button],li')].filter(
 rows.forEach((e, i) => e.setAttribute('data-relay-taskrow', String(i)));
 return rows.map((e, i) => {
   const lines = (e.innerText || '').split(NL).map(x => x.trim()).filter(Boolean);
-  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || '', html: e.outerHTML.slice(0, 400)};
+  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || '', html: e.outerHTML.slice(0, 2000)};
 });
 """
 
@@ -1132,6 +1132,10 @@ def poll_scheduled_tasks(driver, thread_url):
                         f"detailLen={len(base['detailText'])}",
                         file=sys.stderr,
                     )
+                    try:
+                        driver.save_screenshot("/tmp/poll_edit.png")
+                    except Exception:
+                        pass
             except Exception as exc:
                 print(f"[poll-jadwal] edit gagal: {type(exc).__name__}", file=sys.stderr)
             base["threadUrl"] = found_thread
