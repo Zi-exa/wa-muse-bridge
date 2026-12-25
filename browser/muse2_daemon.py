@@ -893,6 +893,225 @@ def _scroll_harvest(driver):
     time.sleep(0.8)
 
 
+AVATAR_TAG_JS = """
+const els = [...document.querySelectorAll('div')].filter(
+  e => (e.getAttribute('aria-label') || '') === 'Muse'
+);
+const big = els.find(e => {
+  const r = e.getBoundingClientRect();
+  return r.width >= 50 && r.top < 40;
+});
+if (!big) return false;
+big.setAttribute('data-relay-avatar', '1');
+return true;
+"""
+
+SEEALL_TAG_JS = """
+const leaf = [...document.querySelectorAll('*')].filter(
+  e => e.children.length === 0 && (e.innerText || '').trim() === 'See all scheduled tasks'
+)[0];
+if (!leaf) return false;
+let p = leaf;
+for (let i = 0; i < 5 && p; i++, p = p.parentElement) {
+  if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button') {
+    p.setAttribute('data-relay-seeall', '1');
+    return true;
+  }
+}
+leaf.setAttribute('data-relay-seeall', '1');
+return true;
+"""
+
+SCHEDULED_ROWS_JS = """
+const NL = String.fromCharCode(10);
+const heading = [...document.querySelectorAll('*')].filter(
+  e => e.children.length === 0 && (e.innerText || '').trim() === 'Scheduled tasks'
+)[0];
+if (!heading) return [];
+let modal = heading;
+for (let i = 0; i < 6 && modal; i++) {
+  modal = modal.parentElement;
+  if (modal && (modal.innerText || '').includes('in ')) break;
+}
+if (!modal) return [];
+const rows = [...modal.querySelectorAll('button,[role=button],li')].filter(
+  e => /in \\d+/.test(e.innerText || '')
+);
+rows.forEach((e, i) => e.setAttribute('data-relay-taskrow', String(i)));
+return rows.map((e, i) => {
+  const lines = (e.innerText || '').split(NL).map(x => x.trim()).filter(Boolean);
+  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || ''};
+});
+"""
+
+DETAIL_TEXT_JS = """
+const leaf =
+  [...document.querySelectorAll('*')].filter(
+    e => e.children.length === 0 && (e.innerText || '').trim() === 'Run history'
+  )[0] ||
+  [...document.querySelectorAll('*')].filter(
+    e => e.children.length === 0 && (e.innerText || '').trim() === 'Has not run yet'
+  )[0];
+if (!leaf) return '';
+let p = leaf;
+let best = '';
+for (let i = 0; i < 12 && p; i++, p = p.parentElement) {
+  const t = p.innerText || '';
+  if (t.length > 6000) break;
+  best = t;
+  if (t.includes('Edit in chat') || t.includes('Run now')) return t.slice(0, 4000);
+}
+return best.slice(0, 4000);
+"""
+
+EDIT_TAG_JS = """
+const leaf = [...document.querySelectorAll('*')].filter(
+  e => e.children.length === 0 && (e.innerText || '').trim() === 'Edit in chat'
+)[0];
+if (!leaf) return false;
+let p = leaf;
+for (let i = 0; i < 5 && p; i++, p = p.parentElement) {
+  if (p.tagName === 'BUTTON' || p.tagName === 'A' || p.getAttribute('role') === 'button') {
+    p.setAttribute('data-relay-edit', '1');
+    return true;
+  }
+}
+leaf.setAttribute('data-relay-edit', '1');
+return true;
+"""
+
+_SEELALL_CACHE = {}
+
+
+def _click_tagged(driver, selector):
+    """Klik elemen bertanda; coba WebDriver dulu, fallback klik JS."""
+    el = driver.find_element(By.CSS_SELECTOR, selector)
+    try:
+        driver.execute_script(
+            "arguments[0].scrollIntoView({block: 'center'});", el
+        )
+        time.sleep(0.3)
+    except Exception:
+        pass
+    try:
+        el.click()
+    except Exception:
+        driver.execute_script("arguments[0].click();", el)
+
+
+def poll_scheduled_tasks(driver, thread_url):
+    """Baca daftar tugas terjadwal aktif dari panel 'See all scheduled tasks'.
+
+    Membuka panel via avatar Muse di thread mana pun, lalu modal daftar
+    semua tugas aktif akun. Untuk satu tugas yang belum pernah diproses,
+    klik barisnya (baca modal detail) lalu 'Edit in chat' untuk
+    mengetahui thread asal tugas itu. Mengembalikan {tasks: [...]}.
+    """
+    driver.get(thread_url)
+    m = re.search(r"/thread/([0-9a-fA-F-]{36})", thread_url or "")
+    if m:
+        tid = m.group(1)
+        for _ in range(40):
+            if tid in (driver.current_url or ""):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("URL thread tujuan tidak tercapai saat polling jadwal")
+    else:
+        time.sleep(2)
+    wait_box(driver, timeout=30)
+    if page_error(driver):
+        raise RuntimeError("halaman muse.ai error saat polling jadwal")
+    inject_optimizations(driver)
+    # Buka panel via avatar Muse (muncul belakangan di header).
+    tagged = False
+    for _ in range(30):
+        try:
+            if driver.execute_script(AVATAR_TAG_JS):
+                tagged = True
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+    if not tagged:
+        return {"tasks": []}
+    try:
+        _click_tagged(driver, "div[data-relay-avatar='1']")
+    except Exception:
+        return {"tasks": []}
+    time.sleep(1.5)
+    tagged = False
+    for _ in range(20):
+        try:
+            if driver.execute_script(SEEALL_TAG_JS):
+                tagged = True
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+    if not tagged:
+        return {"tasks": []}
+    try:
+        _click_tagged(driver, "[data-relay-seeall='1']")
+    except Exception:
+        return {"tasks": []}
+    time.sleep(2.5)
+    try:
+        rows = driver.execute_script(SCHEDULED_ROWS_JS) or []
+    except Exception:
+        rows = []
+    tasks = []
+    processed = False
+    for row in rows[:6]:
+        base = {
+            "title": row.get("title") or "",
+            "timeText": row.get("timeText") or "",
+            "cadenceText": row.get("cadenceText") or "",
+            "detailText": "",
+            "threadUrl": "",
+        }
+        cache_key = (base["title"], base["cadenceText"])
+        cached = _SEELALL_CACHE.get(cache_key)
+        if cached and time.time() - cached[2] < 600:
+            base["detailText"], base["threadUrl"] = cached[0], cached[1]
+            tasks.append(base)
+            continue
+        if processed:
+            tasks.append(base)
+            continue
+        processed = True
+        try:
+            _click_tagged(
+                driver, f"[data-relay-taskrow='{row.get('idx', 0)}']"
+            )
+            time.sleep(1.5)
+            try:
+                base["detailText"] = driver.execute_script(DETAIL_TEXT_JS) or ""
+            except Exception:
+                base["detailText"] = ""
+            found_thread = ""
+            try:
+                if driver.execute_script(EDIT_TAG_JS):
+                    _click_tagged(driver, "[data-relay-edit='1']")
+                    time.sleep(2)
+                    cur = (driver.current_url or "").split("?")[0]
+                    if "/thread/" in cur:
+                        found_thread = cur.rstrip("/")
+            except Exception:
+                pass
+            base["threadUrl"] = found_thread
+            if base["detailText"] or found_thread:
+                _SEELALL_CACHE[cache_key] = (
+                    base["detailText"],
+                    found_thread,
+                    time.time(),
+                )
+        except Exception:
+            pass
+        tasks.append(base)
+    return {"tasks": tasks}
+
+
 def poll_thread_cards(driver, thread_url, harvest=False):
     """Buka thread Muse dan kembalikan kartu pengingat terjadwal di dalamnya.
 
@@ -1465,18 +1684,26 @@ def main() -> int:
                 )
             except Exception:
                 pass
-            polled = poll_thread_cards(
-                driver,
-                job["poll_thread"],
-                harvest=bool(job.get("harvest")),
-            )
-            result = {
-                "id": job_id,
-                "status": "OK",
-                "thread_url": job["poll_thread"],
-                "cards": polled.get("cards", []),
-                "lastBubbles": polled.get("lastBubbles", []),
-            }
+            if job.get("poll_scheduled"):
+                polled = poll_scheduled_tasks(driver, job["poll_scheduled"])
+                result = {
+                    "id": job_id,
+                    "status": "OK",
+                    "tasks": polled.get("tasks", []),
+                }
+            else:
+                polled = poll_thread_cards(
+                    driver,
+                    job["poll_thread"],
+                    harvest=bool(job.get("harvest")),
+                )
+                result = {
+                    "id": job_id,
+                    "status": "OK",
+                    "thread_url": job["poll_thread"],
+                    "cards": polled.get("cards", []),
+                    "lastBubbles": polled.get("lastBubbles", []),
+                }
         except Exception as exc:
             result = {
                 "id": job_id,

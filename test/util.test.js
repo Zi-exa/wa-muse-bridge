@@ -24,6 +24,7 @@ const {
   isAnimatedWebp,
   parseReminderRequest,
   parseAckSchedule,
+  parseScheduleTexts,
 } = require('../src/util');
 
 test('detectIntent mengenali perintah ringkas', () => {
@@ -528,4 +529,45 @@ test('parseAckSchedule membaca jam absolut dan relatif dari balasan Muse', () =>
   assert.equal(parseAckSchedule('Siap, kuingatkan ya.', now), null);
   assert.equal(parseAckSchedule('', now), null);
   assert.equal(parseAckSchedule(null, now), null);
+});
+
+test('parseScheduleTexts membaca modal detail kartu terjadwal (UTC)', () => {
+  const now = Date.parse('2026-12-24T04:20:00Z');
+  // Absolut dari modal (format browser sandbox UTC).
+  assert.equal(
+    parseScheduleTexts(
+      {
+        schedulePanel: 'Pengingat\nin 9 min\nOnce',
+        scheduleDetail: 'Pengingat\nDec 24, 2026 at 11:31 am\nPermissions',
+      },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T11:31:00Z'),
+  );
+  // Panel saja tidak dipakai (tercampur tugas lain): tanpa detail = null.
+  assert.equal(
+    parseScheduleTexts(
+      { schedulePanel: 'Pengingat\nin 5 min\nOnce', scheduleDetail: '' },
+      now,
+    ),
+    null,
+  );
+  // Relatif di dalam detail tetap terbaca.
+  assert.equal(
+    parseScheduleTexts({ schedulePanel: '', scheduleDetail: 'in 5 min' }, now)
+      ?.nextFireAt,
+    now + 5 * 60000,
+  );
+  // Kadens dari riwayat jalan terakhir.
+  assert.equal(
+    parseScheduleTexts(
+      {
+        schedulePanel: '',
+        scheduleDetail:
+          'Claude Pro invite hunter tiap 5 menit\nEvery 5 minutes\nRun history\nSucceeded 4:18 AM',
+      },
+      now,
+    )?.nextFireAt,
+    Date.parse('2026-12-24T04:23:00Z'),
+  );
 });

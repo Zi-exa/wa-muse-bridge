@@ -15,6 +15,7 @@ const { config } = require('./config');
 const {
   runJob,
   pollThreadCards,
+  pollScheduledTasks,
   warmBrowser,
   shutdownBrowser,
   clearGroupSession,
@@ -51,6 +52,7 @@ const {
   isAnimatedWebp,
   parseReminderRequest,
   parseAckSchedule,
+  parseScheduleTexts,
   KNOWN_COMMANDS,
   parseCommand,
   sanitizeFilename,
@@ -1798,6 +1800,12 @@ function scheduleReconnect(delayMs = 5000) {
 let relayTimer = null;
 let relayTickRunning = false;
 const relayLastPollAt = new Map();
+let lastScheduledPollAt = 0;
+const loggedUnmappedAt = new Map();
+
+function normThreadUrl(u) {
+  return String(u || '').split('?')[0].replace(/\/$/, '');
+}
 const lastJobDoneAtByJid = new Map();
 
 async function fireRemindersRelayOnce() {
@@ -1805,6 +1813,76 @@ async function fireRemindersRelayOnce() {
   relayTickRunning = true;
   try {
     const sessions = loadGroupSessions();
+    // Jadwal akurat dari halaman global "See all scheduled tasks"
+    // (panel kanan): tugas terpetakan ke grup lewat thread asalnya.
+    if (Date.now() - lastScheduledPollAt >= 45000) {
+      const firstThread = Object.values(sessions).find(
+        (i) => i?.threadUrl,
+      )?.threadUrl;
+      if (firstThread) {
+        lastScheduledPollAt = Date.now();
+        try {
+          const schedRes = await pollScheduledTasks(firstThread);
+          const byThread = new Map(
+            Object.entries(sessions).map(([jid, info]) => [
+              normThreadUrl(info?.threadUrl),
+              jid,
+            ]),
+          );
+          for (const task of schedRes.tasks || []) {
+            const tUrl = normThreadUrl(task.threadUrl);
+            let jid = tUrl ? byThread.get(tUrl) : null;
+            if (!jid && task.title) {
+              jid =
+                relaySeenStore
+                  .listWatches()
+                  .find((w) => w.title === task.title)?.jid || null;
+            }
+            if (!jid) {
+              const lk = `${task.title}|${tUrl}`;
+              if (Date.now() - (loggedUnmappedAt.get(lk) || 0) > 3600000) {
+                loggedUnmappedAt.set(lk, Date.now());
+                log(
+                  `jadwal global tak terpetakan title=${(task.title || '').slice(0, 40)} thread=${tUrl || '?'}`,
+                );
+              }
+              continue;
+            }
+            const sched = parseScheduleTexts(
+              {
+                schedulePanel: `${task.timeText || ''}\n${task.cadenceText || ''}`,
+                scheduleDetail: task.detailText || '',
+              },
+              Date.now(),
+            );
+            const watchKey = crypto
+              .createHash('sha1')
+              .update(`${tUrl}|${task.title || ''}`)
+              .digest('hex')
+              .slice(0, 16);
+            const prevWatch = relaySeenStore.getWatch(watchKey);
+            const nextFireAt =
+              sched?.nextFireAt || prevWatch?.nextFireAt || null;
+            relaySeenStore.setWatch(watchKey, {
+              threadUrl: tUrl || prevWatch?.threadUrl || '',
+              jid,
+              title: task.title || '',
+              desc: '',
+              pendingMessage: '',
+              nextFireAt,
+            });
+            if (!prevWatch || prevWatch.nextFireAt !== nextFireAt) {
+              log(
+                `watch terjadwal (panel) jid=${jid} title=${(task.title || '').slice(0, 40)} ` +
+                  `nextFire=${nextFireAt ? new Date(nextFireAt).toISOString() : '(tidak terbaca)'}`,
+              );
+            }
+          }
+        } catch (err) {
+          log(`poll jadwal global gagal: ${err?.message || err}`);
+        }
+      }
+    }
     for (const [jid, info] of Object.entries(sessions)) {
       const threadUrl = info?.threadUrl;
       if (!threadUrl) continue;
@@ -1860,7 +1938,7 @@ async function fireRemindersRelayOnce() {
       for (const card of res.cards || []) {
         const watchKey = crypto
           .createHash('sha1')
-          .update(`${threadUrl}|${card.title || ''}|${card.desc || ''}`)
+          .update(`${threadUrl}|${card.title || ''}`)
           .digest('hex')
           .slice(0, 16);
         if (card.pending) {

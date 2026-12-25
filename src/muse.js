@@ -565,9 +565,55 @@ function pollThreadCards(threadUrl, { harvest = false } = {}) {
   );
 }
 
+/**
+ * Polling halaman global "See all scheduled tasks" lewat panel kanan
+ * (sumber jadwal semua tugas terjadwal akun). Timeout lebih panjang
+ * karena ada klik baris tugas + detailnya di daemon.
+ */
+function pollScheduledTasks(threadUrl) {
+  const jobId = `sched-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  return ensureBrowserDaemon().then(
+    (daemon) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          daemon.pending.delete(jobId);
+          reject(new Error('poll scheduled tasks timeout'));
+        }, 180000);
+        timer.unref();
+        daemon.idle = false;
+        daemon.pending.set(jobId, {
+          resolve: (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        });
+        try {
+          daemon.child.stdin.write(
+            JSON.stringify({
+              id: jobId,
+              poll_scheduled: threadUrl,
+              thread_url: threadUrl,
+            }) + '\n',
+          );
+        } catch (err) {
+          clearTimeout(timer);
+          daemon.pending.delete(jobId);
+          reject(err);
+        }
+      }),
+  );
+}
+
 module.exports = {
   runJob,
   pollThreadCards,
+  pollScheduledTasks,
   buildPrompt,
   warmBrowser,
   shutdownBrowser,

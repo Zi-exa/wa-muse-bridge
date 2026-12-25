@@ -225,7 +225,9 @@ lekto, file ini kalimatnya AI banget tolong dibuat lebih humanis
   (baru dibuat, pesan belum muncul) jadwalnya dibaca dari teks balasan
   konfirmasi Muse di chat (jam absolut/relatif yang disebutkan di
   sana) dan disimpan sebagai watch; relay mempercepat polling thread
-  tepat di sekitar waktu jatuhnya. Panel kanan diabaikan.
+  tepat di sekitar waktu jatuhnya. Jadwal juga dipolling dari halaman
+  global “See all scheduled tasks” di panel kanan (modal detail per tugas
+  untuk waktu absolut + thread asalnya), sebagai sumber watch tambahan.
   `/pengingat` di grup/DM owner juga diteruskan ke Muse.
 
 ## Skill yang terpasang
