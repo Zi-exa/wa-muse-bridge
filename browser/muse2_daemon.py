@@ -895,14 +895,14 @@ def _scroll_harvest(driver):
 
 AVATAR_TAG_JS = """
 const els = [...document.querySelectorAll('div')].filter(
-  e => (e.getAttribute('aria-label') || '') === 'Muse'
+  e => (e.getAttribute('aria-label') || '').trim().toLowerCase() === 'muse'
 );
-const big = els.find(e => {
-  const r = e.getBoundingClientRect();
-  return r.width >= 50 && r.top < 40;
-});
-if (!big) return false;
-big.setAttribute('data-relay-avatar', '1');
+const cands = els
+  .map(e => ({e, r: e.getBoundingClientRect()}))
+  .filter(x => x.r.width >= 40 && x.r.height >= 40 && x.r.top < 200 && x.r.left > innerWidth * 0.4);
+if (!cands.length) return false;
+cands.sort((a, b) => (b.r.width * b.r.height) - (a.r.width * a.r.height));
+cands[0].e.setAttribute('data-relay-avatar', '1');
 return true;
 """
 
