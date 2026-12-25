@@ -940,7 +940,7 @@ const rows = [...modal.querySelectorAll('button,[role=button],li')].filter(
 rows.forEach((e, i) => e.setAttribute('data-relay-taskrow', String(i)));
 return rows.map((e, i) => {
   const lines = (e.innerText || '').split(NL).map(x => x.trim()).filter(Boolean);
-  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || ''};
+  return {idx: i, title: lines[0] || '', timeText: lines[1] || '', cadenceText: lines[2] || '', html: e.outerHTML.slice(0, 400)};
 });
 """
 
